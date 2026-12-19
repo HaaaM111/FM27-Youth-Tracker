@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Fm27YouthTracker.Plugin</RootNamespace>
+    <AssemblyName>Fm27YouthTracker.Plugin</AssemblyName>
+    <BepInExUnityVersion>6000.3.18</BepInExUnityVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BepInEx.Unity.IL2CPP" Version="6.0.0-be.788" PrivateAssets="all" />
+    <PackageReference Include="UnityEngine.Modules" Version="$(BepInExUnityVersion)" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Fm27YouthTracker.Core\Fm27YouthTracker.Core.csproj" />
+  </ItemGroup>
+
+</Project>

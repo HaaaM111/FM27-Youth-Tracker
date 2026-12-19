@@ -1,0 +1,61 @@
+using BepInEx.Configuration;
+using BepInEx.Unity.IL2CPP.Configuration;
+using Fm27YouthTracker.Core;
+using UnityEngine;
+
+namespace Fm27YouthTracker.Plugin;
+
+internal sealed class PluginConfig
+{
+    public ConfigEntry<bool> Enabled { get; }
+    public ConfigEntry<string> OutputDir { get; }
+    public ConfigEntry<string> Frequency { get; }
+    public ConfigEntry<bool> AutoEnabled { get; }
+    public ConfigEntry<string> ManualKey { get; }
+    public ConfigEntry<int> MaxAge { get; }
+    public ConfigEntry<bool> IncludeLoanedOut { get; }
+    public ConfigEntry<int> MinPlayers { get; }
+
+    public PluginConfig(ConfigFile cfg)
+    {
+        Enabled = cfg.Bind("General", "Enabled", true, "Master switch for the plugin.");
+        OutputDir = cfg.Bind("General", "OutputDir", "", "Empty = %MyDocuments%\\Sports Interactive\\Football Manager 27\\fm27-youth-tracker");
+        Frequency = cfg.Bind("Snapshot", "Frequency", "monthly", "monthly or season");
+        AutoEnabled = cfg.Bind("Snapshot", "AutoEnabled", true, "Take snapshots automatically when the game date crosses a month or season boundary.");
+        ManualKey = cfg.Bind("Snapshot", "ManualKey", "F9", "Hotkey that takes a manual snapshot.");
+        MaxAge = cfg.Bind("Youth", "MaxAge", 21, "Age ceiling for the youth-player heuristic.");
+        IncludeLoanedOut = cfg.Bind("Youth", "IncludeLoanedOut", false, "Count youth players who are out on loan.");
+        MinPlayers = cfg.Bind("Guard", "MinPlayers", 1, "Reads below this count are treated as failures and nothing is written.");
+    }
+
+    public SnapshotFrequency ParseFrequency() =>
+        string.Equals(Frequency.Value.Trim(), "season", StringComparison.OrdinalIgnoreCase)
+            ? SnapshotFrequency.Season
+            : SnapshotFrequency.Monthly;
+
+    public KeyboardShortcut ParseManualKey()
+    {
+        var text = ManualKey.Value.Trim();
+        try
+        {
+            var parsed = KeyboardShortcut.Deserialize(text);
+            if (parsed.MainKey != KeyCode.None)
+                return parsed;
+        }
+        catch
+        {
+            // fall through to default
+        }
+        PluginLog.Warn($"Invalid Snapshot.ManualKey '{text}', falling back to F9.");
+        return new KeyboardShortcut(KeyCode.F9);
+    }
+
+    public string ResolveOutputDir()
+    {
+        var configured = OutputDir.Value.Trim();
+        if (configured.Length > 0)
+            return configured;
+        var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        return Path.Combine(docs, "Sports Interactive", "Football Manager 27", "fm27-youth-tracker");
+    }
+}
