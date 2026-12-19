@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using BepInEx.Unity.IL2CPP.Configuration;
 using Fm27YouthTracker.Core;
 using UnityEngine;
@@ -16,7 +17,12 @@ internal sealed class SnapshotService
     private readonly KeyboardShortcut _manualKey;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private TimeSpan _nextAutoPoll;
+    private bool _dateFailureLogged;
     private bool _readFailureLogged;
+    private bool _f9WasDown;
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 
     public SnapshotService(PluginConfig config, GameBridge bridge)
     {
@@ -28,7 +34,8 @@ internal sealed class SnapshotService
 
     public void OnUpdate()
     {
-        if (_manualKey.MainKey != KeyCode.None && _manualKey.IsDown())
+        if (_manualKey.MainKey != KeyCode.None &&
+            (_manualKey.IsDown() || IsInputSystemHotkeyDown() || IsWin32F9Pressed()))
         {
             PluginLog.Info("检测到手动快照快捷键。");
             OnManualKey();
@@ -38,6 +45,38 @@ internal sealed class SnapshotService
             return;
         _nextAutoPoll = _clock.Elapsed + AutoPollInterval;
         AutoTick();
+    }
+
+    private bool IsInputSystemHotkeyDown()
+    {
+        try
+        {
+            if (_manualKey.MainKey != KeyCode.F9)
+                return false;
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            return kb is not null && kb.f9Key.wasPressedThisFrame;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private bool IsWin32F9Pressed()
+    {
+        try
+        {
+            if (_manualKey.MainKey != KeyCode.F9)
+                return false;
+            var down = (GetAsyncKeyState(0x78) & 0x8000) != 0;
+            var pressed = down && !_f9WasDown && Application.isFocused;
+            _f9WasDown = down;
+            return pressed;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public void OnManualKey()
@@ -52,23 +91,48 @@ internal sealed class SnapshotService
     {
         if (!_config.AutoEnabled.Value)
             return;
-        var reading = Read();
-        if (reading is null)
+        var gameDate = ReadGameDate();
+        if (gameDate is null)
             return;
 
-        var today = SnapshotPolicy.FormatSnapshotDate(reading.GameDate);
+        var today = SnapshotPolicy.FormatSnapshotDate(gameDate.Value);
         var last = SnapshotStore.LastSnapshot(_outputDir);
         if (last is not null && last.SnapshotId == today)
             return;
 
+        var season = SnapshotPolicy.FormatSeason(gameDate.Value);
         var frequency = _config.ParseFrequency();
-        if (!SnapshotPolicy.ShouldAutoSnapshot(frequency, reading.Season, reading.GameDate, last))
+        if (!SnapshotPolicy.ShouldAutoSnapshot(frequency, season, gameDate.Value, last))
             return;
 
+        var reading = Read();
+        if (reading is null)
+            return;
         var trigger = frequency == SnapshotFrequency.Season
             ? SnapshotPolicy.TriggerAutoSeason
             : SnapshotPolicy.TriggerAutoMonth;
         Apply(reading, trigger);
+    }
+
+    private DateOnly? ReadGameDate()
+    {
+        try
+        {
+            var gameDate = _bridge.TryReadGameDate();
+            if (gameDate is null && !_dateFailureLogged)
+            {
+                _dateFailureLogged = true;
+                PluginLog.Warn("未取到游戏日期，本次快照检查跳过。");
+            }
+            if (gameDate is not null)
+                _dateFailureLogged = false;
+            return gameDate;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error("读取游戏日期失败", ex);
+            return null;
+        }
     }
 
     private YouthSquadReading? Read()

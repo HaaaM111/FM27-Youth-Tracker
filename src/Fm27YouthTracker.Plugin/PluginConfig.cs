@@ -15,10 +15,12 @@ internal sealed class PluginConfig
     public ConfigEntry<int> MaxAge { get; }
     public ConfigEntry<bool> IncludeLoanedOut { get; }
     public ConfigEntry<int> MinPlayers { get; }
+    public ConfigEntry<bool> DebugProbe { get; }
 
     public PluginConfig(ConfigFile cfg)
     {
         Enabled = cfg.Bind("General", "Enabled", true, "Master switch for the plugin.");
+        DebugProbe = cfg.Bind("Diagnostics", "Probe", false, "Write exploratory probe dumps to the output folder (development only).");
         OutputDir = cfg.Bind("General", "OutputDir", "", "Empty = %MyDocuments%\\Sports Interactive\\Football Manager 27\\fm27-youth-tracker");
         Frequency = cfg.Bind("Snapshot", "Frequency", "monthly", "monthly or season");
         AutoEnabled = cfg.Bind("Snapshot", "AutoEnabled", true, "Take snapshots automatically when the game date crosses a month or season boundary.");

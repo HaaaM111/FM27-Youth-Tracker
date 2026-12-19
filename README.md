@@ -22,11 +22,19 @@ Football Manager 27 青训球员成长追踪插件：读取当前存档中本俱
 - [x] 环境勘查（FM27 安装目录、用户数据目录、存档格式、引擎类型）
 - [x] 同类方案调研（BepInEx 插件、存档解析工具、商业球探工具）
 - [x] 插件设计（技术路线、架构、CSV 规范、里程碑）
-- [x] M1 研发环境：.NET SDK 8.0.428、BepInEx 6 be.788（已备好，未写入游戏目录）、Cpp2IL 导出完成
-- [x] M2 Hello-plugin：`Fm27YouthTracker.Plugin` 可编译（基础插件 / 配置 / 快捷键 / 每帧钩子），待在游戏内加载验证
-- [ ] M3 数据读取：**受阻** —— FM27 世界模型在原生 `game_plugin.dll`，托管层无球员类型，见 [docs/04](docs/04-数据接口勘查.md)
-- [x] M4 快照与 CSV 导出：`Core` 全部实现 + 23 个单测；`SnapshotService` 已接入
-- [x] M5 自动快照与防护：跨月/跨季策略、同日覆盖、0 人防呆已实现（待游戏内验证）
+- [x] M1 研发环境：.NET SDK 8.0.428、BepInEx 6 be.788（经授权已安装到 FM27 目录）
+- [x] M2 Hello-plugin：已在 FM27 27.2.1 中加载，F9 手动快照与自动快照均验证通过
+- [x] M3 数据读取：已通过路线 A1（`SI.Core.GameSubsystems` → `SI.Bindable.Bindings` 数据绑定树）读取曼联存档 38+33 名青训球员，见 [docs/04](docs/04-数据接口勘查.md)
+- [x] M4 快照与 CSV 导出：`Core` 全部实现 + 23 个单测；`SnapshotService` 已接入并产出 71 行快照
+- [x] M5 自动快照与防护：跨月/跨季策略、同日覆盖、0 人/不完整读取防呆已实现并验证
+
+## 已知限制
+
+- FM27 的青训球员真实 CA / PA（`PlayerCurrentAbility` / `PlayerPotentialAbility`）在绑定层返回空对象，无法读取。
+  当前 `ca` 列固定写 `0`（不可用）；`pa` 列写 `PerceivedPotentialAbility`（教练组感知潜力，0–200 代理值，
+  未球探/无评估时可能为 `0`），不是隐藏的真实 PA。星级区间可通过绑定树读到，但 v1 未导出。
+- `Youth.IncludeLoanedOut` 暂未生效：当前读取的是青训梯队（U18/U21）球员列表本身。
+- `MaxAge` 默认 21，超过该年龄的球员会被过滤。
 
 ## 文档
 
@@ -40,6 +48,6 @@ Football Manager 27 青训球员成长追踪插件：读取当前存档中本俱
 
 ## 约束
 
-- `D:\STEAM\steamapps\common\Football Manager 27` 只读，本项目不对其做任何修改。
-- 插件运行时只读取游戏内存对象，不调用任何会改动存档或球员数据的接口。
-- 安装 BepInEx 需要向游戏目录写入文件，这一步由用户自行手动完成（见设计文档 M1）。
+- 插件运行时只读：只调用绑定树读取接口，不修改存档或球员数据；唯一写入点是插件的输出目录。
+- BepInEx 与插件文件位于 FM27 游戏目录（经用户授权安装/部署）；Steam「验证文件完整性」可清除这些写入。
+- 仅在单机存档使用；联机/排行榜场景不要启用。

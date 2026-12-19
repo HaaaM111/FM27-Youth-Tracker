@@ -2,18 +2,31 @@
 
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
-    <Nullable>enable</Nullable>
+    <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>Fm27YouthTracker.Plugin</RootNamespace>
     <AssemblyName>Fm27YouthTracker.Plugin</AssemblyName>
-    <BepInExUnityVersion>6000.3.18</BepInExUnityVersion>
+    <BepInExDir Condition="'$(BepInExDir)' == ''">D:\STEAM\steamapps\common\Football Manager 27\BepInEx</BepInExDir>
+    <InteropDir>$(BepInExDir)\interop</InteropDir>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="BepInEx.Unity.IL2CPP" Version="6.0.0-be.788" PrivateAssets="all" />
-    <PackageReference Include="UnityEngine.Modules" Version="$(BepInExUnityVersion)" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('$(InteropDir)')">
+    <Reference Include="$(InteropDir)\Il2Cppmscorlib.dll" Private="false" />
+    <Reference Include="$(InteropDir)\Il2CppSystem.dll" Private="false" />
+    <Reference Include="$(InteropDir)\SI.Core.dll" Private="false" />
+    <Reference Include="$(InteropDir)\SI.Interop.dll" Private="false" />
+    <Reference Include="$(InteropDir)\SI.Bindable.dll" Private="false" />
+    <Reference Include="$(InteropDir)\SI.Bindable.Reference.Core.dll" Private="false" />
+    <Reference Include="$(InteropDir)\FM.UI.dll" Private="false" />
+    <Reference Include="$(InteropDir)\FM.GamePlugin.dll" Private="false" />
+    <Reference Include="$(InteropDir)\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="$(InteropDir)\Unity.InputSystem.dll" Private="false" />
   </ItemGroup>
 
   <ItemGroup>

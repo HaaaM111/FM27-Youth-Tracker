@@ -23,8 +23,16 @@ public sealed class Plugin : BasePlugin
         PluginLog.Init(outputDir);
         Log.LogInfo($"{Name} v{Version} loading. OutputDir={outputDir}");
 
+        var probeEnabled = config.DebugProbe.Value;
+        if (probeEnabled)
+            Probe.Configure(outputDir);
         var service = new SnapshotService(config, new GameBridge());
-        var hooked = GameHooks.TryInstall(service.OnUpdate);
+        var hooked = GameHooks.TryInstall(() =>
+        {
+            service.OnUpdate();
+            if (probeEnabled)
+                Probe.Tick();
+        });
 
         PluginLog.Info(
             $"{Name} v{Version} loaded. Frequency={config.ParseFrequency()} Auto={config.AutoEnabled.Value} " +
