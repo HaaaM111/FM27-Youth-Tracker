@@ -24,12 +24,17 @@ internal sealed class SnapshotService
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 
+    public YouthSquadReading? CurrentReading { get; private set; }
+    public string? LastStatus { get; private set; }
+    public string? LastSnapshotId { get; private set; }
+
     public SnapshotService(PluginConfig config, GameBridge bridge)
     {
         _config = config;
         _bridge = bridge;
         _outputDir = config.ResolveOutputDir();
         _manualKey = config.ParseManualKey();
+        LastSnapshotId = SnapshotStore.LastSnapshot(_outputDir)?.SnapshotId;
     }
 
     public void OnUpdate()
@@ -81,10 +86,35 @@ internal sealed class SnapshotService
 
     public void OnManualKey()
     {
+        TakeManualSnapshot();
+    }
+
+    /// <summary>Takes a manual snapshot (F9 / overlay button) and updates the display cache.</summary>
+    public bool TakeManualSnapshot()
+    {
         var reading = Read();
         if (reading is null)
-            return;
+        {
+            LastStatus = "读取球员数据失败，未写快照";
+            return false;
+        }
+        CurrentReading = reading;
         Apply(reading, SnapshotPolicy.TriggerManual);
+        return true;
+    }
+
+    /// <summary>Read-only refresh used by the in-game overlay (does not write CSV files).</summary>
+    public bool RefreshForDisplay()
+    {
+        var reading = Read();
+        if (reading is null)
+        {
+            LastStatus = "读取球员数据失败";
+            return false;
+        }
+        CurrentReading = reading;
+        LastStatus = $"已刷新 {reading.Players.Count} 名青训球员（{reading.GameDate:yyyy-MM-dd}）";
+        return true;
     }
 
     public void AutoTick()
@@ -97,6 +127,7 @@ internal sealed class SnapshotService
 
         var today = SnapshotPolicy.FormatSnapshotDate(gameDate.Value);
         var last = SnapshotStore.LastSnapshot(_outputDir);
+        LastSnapshotId = last?.SnapshotId;
         if (last is not null && last.SnapshotId == today)
             return;
 
@@ -108,6 +139,7 @@ internal sealed class SnapshotService
         var reading = Read();
         if (reading is null)
             return;
+        CurrentReading = reading;
         var trigger = frequency == SnapshotFrequency.Season
             ? SnapshotPolicy.TriggerAutoSeason
             : SnapshotPolicy.TriggerAutoMonth;
@@ -161,6 +193,7 @@ internal sealed class SnapshotService
         var minPlayers = Math.Max(1, _config.MinPlayers.Value);
         if (reading.Players.Count < minPlayers)
         {
+            LastStatus = $"读取到 {reading.Players.Count} 名球员，低于防呆阈值，未写快照";
             PluginLog.Warn($"读取到 {reading.Players.Count} 名球员，低于 Guard.MinPlayers={minPlayers}，视为失败，不写任何文件。");
             return;
         }
@@ -175,13 +208,16 @@ internal sealed class SnapshotService
         try
         {
             var result = SnapshotStore.Apply(_outputDir, info, reading.Players);
+            LastSnapshotId = info.SnapshotId;
+            LastStatus = $"快照已保存 {info.SnapshotId}：{result.WrittenRows} 人，排名已更新";
             PluginLog.Info(
                 $"快照已写入: id={info.SnapshotId} season={info.Season} trigger={trigger} " +
-                $"written={result.WrittenRows} total={result.TotalSnapshotRows} active={result.RosterActive} " +
+                $"written={result.WrittenRows} total={result.TotalSnapshotRows} rank={result.RankingRows} active={result.RosterActive} " +
                 $"departed={result.RosterDeparted} added={result.RosterAdded} removed={result.RosterRemoved} dir={_outputDir}");
         }
         catch (Exception ex)
         {
+            LastStatus = "写入快照失败，详见 plugin.log";
             PluginLog.Error("写入快照失败", ex);
         }
     }

@@ -4,11 +4,17 @@ using FM.UI.VisualFunctions;
 using Fm27YouthTracker.Core;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using SI.Bindable;
+using SI.Bindable.Reference.Core;
 using SI.Core;
 
 namespace Fm27YouthTracker.Plugin;
 
-public sealed record YouthSquadReading(DateOnly GameDate, string Season, IReadOnlyList<PlayerRecord> Players);
+public sealed record YouthSquadReading(
+    DateOnly GameDate,
+    string Season,
+    IReadOnlyList<PlayerRecord> Players,
+    bool RealCaAvailable = false,
+    bool RealPaAvailable = false);
 
 /// <summary>
 /// Read-only gateway to the running save (manager club -> youth squads -> players).
@@ -30,8 +36,24 @@ public sealed class GameBridge
         "UniqueId", "Name", "DateOfBirth", "Age",
         "BestPositionMask", "BestPositionShortString",
         "PlayerCurrentAbility", "PlayerPotentialAbility", "PerceivedPotentialAbility",
+        "CurrentAbility", "PotentialAbility",
+        "CurrentAbilityScore", "PotentialAbilityScore",
+        "DebugCurrentAbility", "DebugPotentialAbility",
+        "PlayerCurrentAbilityValue", "PlayerPotentialAbilityValue",
         "CurrentAbilityStarRange", "PotentialAbilityStarRange",
         "DebugStaffOpinionOfCA", "DebugStaffOpinionOfPA",
+    };
+
+    private static readonly string[] CaPropCandidates =
+    {
+        "PlayerCurrentAbility", "CurrentAbility", "CurrentAbilityScore",
+        "DebugCurrentAbility", "PlayerCurrentAbilityValue", "DebugStaffOpinionOfCA",
+    };
+
+    private static readonly string[] PaPropCandidates =
+    {
+        "PlayerPotentialAbility", "PotentialAbility", "PotentialAbilityScore",
+        "DebugPotentialAbility", "PlayerPotentialAbilityValue", "DebugStaffOpinionOfPA",
     };
 
     private static readonly Dictionary<string, string> PositionLabels = new(StringComparer.Ordinal)
@@ -71,6 +93,13 @@ public sealed class GameBridge
     private bool _unavailableLogged;
     private bool _errorLogged;
     private bool _firstPlayerLogged;
+    private bool _firstAttrLogged;
+    private bool _caMissingLogged;
+    private int _realCaSeen;
+    private int _realPaSeen;
+    private int _failRoot;
+    private int _failUid;
+    private int _failEx;
     private readonly HashSet<string> _unknownPositions = new(StringComparer.Ordinal);
 
     public DateOnly? TryReadGameDate()
@@ -100,6 +129,11 @@ public sealed class GameBridge
 
         var players = new List<PlayerRecord>();
         var seen = new HashSet<long>();
+        _realCaSeen = 0;
+        _realPaSeen = 0;
+        _failRoot = 0;
+        _failUid = 0;
+        _failEx = 0;
         var skippedAge = 0;
         var failed = 0;
         var listed = 0;
@@ -119,6 +153,11 @@ public sealed class GameBridge
             }
             _playersUnavailableLogged = false;
             listed += list.Count;
+            if (Probe.IsConfigured && list.Count > 0)
+            {
+                try { Probe.RunAbilityProbe(b, list[0], playerPath); }
+                catch { }
+            }
             for (var i = 0; i < list.Count; i++)
             {
                 var item = list[i];
@@ -153,7 +192,9 @@ public sealed class GameBridge
 
         if (missingLists > 0 || (listed > 0 && players.Count * 2 < listed))
         {
-            PluginLog.Warn($"GameBridge: 球员数据尚未就绪，本次跳过（已解析 {players.Count}/{listed}，缺失列表 {missingLists}）。");
+            PluginLog.Warn(
+                $"GameBridge: 球员数据尚未就绪，本次跳过（已解析 {players.Count}/{listed}，失败 {failed}，超龄 {skippedAge}，" +
+                $"失败原因 invalidRoot={_failRoot} uidZero={_failUid} ex={_failEx}，缺失列表 {missingLists}）。");
             return null;
         }
         if (players.Count == 0)
@@ -162,10 +203,19 @@ public sealed class GameBridge
             PluginLog.Warn($"GameBridge: {failed}/{listed} 名球员未能解析，已跳过。");
         if (skippedAge > 0)
             PluginLog.Info($"GameBridge: 跳过 {skippedAge} 名超过 MaxAge={maxAge} 的球员。");
+        var realCaAvailable = _realCaSeen > 0;
+        var realPaAvailable = _realPaSeen > 0;
+        if (!realCaAvailable && !_caMissingLogged)
+        {
+            _caMissingLogged = true;
+            PluginLog.Warn("GameBridge: 未读到真实 CA/PA（绑定属性为空）；CA 记为 0，PA 回退为 PerceivedPotentialAbility。");
+        }
         PluginLog.Info(
             $"GameBridge: date={date.Value:yyyy-MM-dd} season={SnapshotPolicy.FormatSeason(date.Value)} " +
-            $"players={players.Count} skippedAge={skippedAge} includeLoanedOut={includeLoanedOut}");
-        return new YouthSquadReading(date.Value, SnapshotPolicy.FormatSeason(date.Value), players);
+            $"players={players.Count} skippedAge={skippedAge} includeLoanedOut={includeLoanedOut} " +
+            $"realCa={_realCaSeen} realPa={_realPaSeen} predictedCa={players.Count(p => p.PredictedCa > 0)}");
+        return new YouthSquadReading(
+            date.Value, SnapshotPolicy.FormatSeason(date.Value), players, realCaAvailable, realPaAvailable);
     }
 
     private static Bindings? FindBindings()
@@ -320,11 +370,15 @@ public sealed class GameBridge
         }
         catch (Exception ex)
         {
+            _failEx++;
             LogErrorOnce("创建临时绑定节点失败", ex);
             return null;
         }
         if (!root.IsValid())
+        {
+            _failRoot++;
             return null;
+        }
 
         var values = new Dictionary<string, TypedValue>(StringComparer.Ordinal);
         var keep = new List<object>();
@@ -363,7 +417,10 @@ public sealed class GameBridge
 
         var uid = TryGetInt(values, "UniqueId") ?? 0;
         if (uid == 0)
+        {
+            _failUid++;
             return null;
+        }
 
         var name = DecodeDisplayString(TryGetString(values, "Name")) ?? "";
         var dob = TryGetDate(values, "DateOfBirth");
@@ -374,13 +431,20 @@ public sealed class GameBridge
         var mask = TryGetInt(values, "BestPositionMask") ?? 0;
         var position = ResolvePosition(shortPos, mask);
 
-        var realCa = TryGetInt(values, "PlayerCurrentAbility");
-        var realPa = TryGetInt(values, "PlayerPotentialAbility");
+        var attributes = ReadAttributes(b, root, position);
+        var predictedCa = CaPredictor.Predict(position, attributes);
+
+        var realCa = FirstInt(values, CaPropCandidates, out var caProp);
+        var realPa = FirstInt(values, PaPropCandidates, out var paProp);
         var perceivedPa = TryGetInt(values, "PerceivedPotentialAbility") ?? 0;
         TryGetRange(values.GetValueOrDefault("CurrentAbilityStarRange"), out var caStarMin, out var caStarMax);
         TryGetRange(values.GetValueOrDefault("PotentialAbilityStarRange"), out var paStarMin, out var paStarMax);
         var debugCa = TryGetInt(values, "DebugStaffOpinionOfCA");
         var debugPa = TryGetInt(values, "DebugStaffOpinionOfPA");
+        if (realCa is > 0)
+            _realCaSeen++;
+        if (realPa is > 0)
+            _realPaSeen++;
 
         if (!_firstPlayerLogged)
         {
@@ -389,7 +453,18 @@ public sealed class GameBridge
                 $"GameBridge debug first player: uid={uid} name={name} dob={dob?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)} " +
                 $"age={age} ageProp={ageProp} mask={mask} shortPos={shortPos} pos={position} " +
                 $"realCa={realCa} realPa={realPa} perceivedPa={perceivedPa} " +
-                $"caStar={caStarMin}-{caStarMax} paStar={paStarMin}-{paStarMax} debugCa={debugCa} debugPa={debugPa}");
+                $"caStar={caStarMin}-{caStarMax} paStar={paStarMin}-{paStarMax} debugCa={debugCa} debugPa={debugPa} " +
+                $"caProp={caProp} paProp={paProp} predictedCa={predictedCa}");
+        }
+        if (!_firstAttrLogged)
+        {
+            _firstAttrLogged = true;
+            var required = CaPredictor.GetRequiredAttributes(position);
+            var missing = required.Where(k => !attributes.ContainsKey(k)).ToList();
+            PluginLog.Info(
+                $"GameBridge debug attributes: uid={uid} name={name} pos={position} predictedCa={predictedCa} " +
+                $"count={attributes.Count}/{required.Count} missing=[{string.Join(",", missing)}] " +
+                $"values=[{string.Join(" ", attributes.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value))}]");
         }
 
         var ca = realCa ?? 0;
@@ -403,7 +478,68 @@ public sealed class GameBridge
             Position = position,
             Ca = ca,
             Pa = pa,
+            PredictedCa = predictedCa,
         };
+    }
+
+    private Dictionary<string, int> ReadAttributes(Bindings b, Bindings.Key root, string position)
+    {
+        var attributes = new Dictionary<string, int>(StringComparer.Ordinal);
+        var required = CaPredictor.GetRequiredAttributes(position);
+        if (required.Count == 0)
+            return attributes;
+        var keep = new List<object>();
+        foreach (var attr in required)
+        {
+            // Game bundles bind attribute properties with lowercase identifiers (e.g. attributepassing.PropertyValue).
+            var lowerPath = "attribute" + attr.ToLowerInvariant();
+            int? value = ReadRelativeInt(b, root, lowerPath + ".PropertyValue", keep);
+            if (!IsAttributeValue(value))
+                value = ReadRelativeInt(b, root, "Attribute" + attr + ".PropertyValue", keep);
+            if (!IsAttributeValue(value))
+                value = ReadRelativeInt(b, root, lowerPath, keep);
+            if (!IsAttributeValue(value))
+                value = ReadRelativeInt(b, root, "Attribute" + attr, keep);
+            if (IsAttributeValue(value))
+                attributes[attr] = value!.Value;
+        }
+        _rootKeep.AddRange(keep);
+        return attributes;
+    }
+
+    private static bool IsAttributeValue(int? value) => value is >= 1 and <= 20;
+
+    private static int? ReadRelativeInt(Bindings b, Bindings.Key root, string relPath, List<object> keep)
+    {
+        try
+        {
+            TypedValue? captured = null;
+            Action<Bindings.Key, TypedValue> act = (k, v) =>
+            {
+                if (v is not null)
+                    captured = v;
+            };
+            Bindings.ValueChangedCallback cb = act;
+            keep.Add(act);
+            keep.Add(cb);
+            var r = root;
+            var rel = ToSpan(relPath);
+            var key = b.Bind(ref r, ref rel, b, cb);
+            keep.Add(key);
+            if (captured is null)
+            {
+                try
+                {
+                    captured = b.Get(ref key);
+                }
+                catch { }
+            }
+            return captured is null ? null : TryGetIntValue(captured);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private string ResolvePosition(string? shortPos, int mask)
@@ -480,6 +616,21 @@ public sealed class GameBridge
         return TryGetIntValue(v);
     }
 
+    private static int? FirstInt(Dictionary<string, TypedValue> values, string[] candidates, out string? matched)
+    {
+        foreach (var key in candidates)
+        {
+            var value = TryGetInt(values, key);
+            if (value is > 0)
+            {
+                matched = key;
+                return value;
+            }
+        }
+        matched = null;
+        return null;
+    }
+
     private static string? TryGetString(Dictionary<string, TypedValue> values, string key)
     {
         if (!values.TryGetValue(key, out var v) || v is null)
@@ -554,10 +705,28 @@ public sealed class GameBridge
     {
         if (v is null)
             return null;
+        try { if (v.TryGet<int>(out var i)) return i; } catch { }
+        try { if (v.TryGet<uint>(out var ui) && ui <= int.MaxValue) return (int)ui; } catch { }
+        try { if (v.TryGet<short>(out var sh)) return sh; } catch { }
+        try { if (v.TryGet<long>(out var l) && l >= int.MinValue && l <= int.MaxValue) return (int)l; } catch { }
         try
         {
-            if (v.TryGet<int>(out var i))
-                return i;
+            if (v.TryGet<double>(out var d) && !double.IsNaN(d) && d >= int.MinValue && d <= int.MaxValue)
+                return (int)Math.Round(d);
+        }
+        catch { }
+        try
+        {
+            if (v.TryGet<float>(out var f) && !float.IsNaN(f) && f >= int.MinValue && f <= int.MaxValue)
+                return (int)Math.Round(f);
+        }
+        catch { }
+        try
+        {
+            var s = v.AsString();
+            if (!string.IsNullOrWhiteSpace(s) &&
+                int.TryParse(s.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+                return parsed;
         }
         catch { }
         return null;

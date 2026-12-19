@@ -15,6 +15,7 @@ public sealed record PlayerRecord
     public string Position { get; init; } = "";
     public int Ca { get; init; }
     public int Pa { get; init; }
+    public int PredictedCa { get; init; }
 }
 
 public sealed record SnapshotInfo
@@ -37,6 +38,7 @@ public sealed record SnapshotRow
     public string Position { get; init; } = "";
     public int Ca { get; init; }
     public int Pa { get; init; }
+    public int PredictedCa { get; init; }
 }
 
 public sealed record RosterEntry
@@ -50,13 +52,29 @@ public sealed record RosterEntry
     public string LastPosition { get; init; } = "";
     public int LastCa { get; init; }
     public int LastPa { get; init; }
+    public int LastPredictedCa { get; init; }
     public string Status { get; init; } = "active";
+}
+
+public sealed record RankingRow
+{
+    public string SnapshotId { get; init; } = "";
+    public long PlayerUid { get; init; }
+    public string Name { get; init; } = "";
+    public int Age { get; init; }
+    public string Position { get; init; } = "";
+    public int Ca { get; init; }
+    public int Pa { get; init; }
+    public int CaRank { get; init; }
+    public int PaRank { get; init; }
+    public int PredictedCa { get; init; }
 }
 
 public sealed record SnapshotApplyResult
 {
     public int WrittenRows { get; init; }
     public int TotalSnapshotRows { get; init; }
+    public int RankingRows { get; init; }
     public int RosterActive { get; init; }
     public int RosterDeparted { get; init; }
     public int RosterAdded { get; init; }

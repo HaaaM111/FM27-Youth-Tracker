@@ -28,6 +28,7 @@ public static class RosterMerger
                     LastPosition = p.Position,
                     LastCa = p.Ca,
                     LastPa = p.Pa,
+                    LastPredictedCa = p.PredictedCa,
                     Status = "active",
                 });
             }
@@ -45,6 +46,7 @@ public static class RosterMerger
                     LastPosition = p.Position,
                     LastCa = p.Ca,
                     LastPa = p.Pa,
+                    LastPredictedCa = p.PredictedCa,
                     Status = "active",
                 });
             }

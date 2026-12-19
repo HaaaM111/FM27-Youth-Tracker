@@ -11,8 +11,8 @@ internal static class GameHooks
 {
     private static readonly string[] CandidateTypes =
     {
-        "FM.Game.FMInitialiser, FMGame",
         "FM.UI.FMNavigationManager, FM.UI",
+        "FM.Game.FMInitialiser, FMGame",
         "SI.Bindable.Bindings, SI.Bindable",
     };
 

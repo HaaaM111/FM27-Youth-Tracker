@@ -16,6 +16,8 @@ internal sealed class PluginConfig
     public ConfigEntry<bool> IncludeLoanedOut { get; }
     public ConfigEntry<int> MinPlayers { get; }
     public ConfigEntry<bool> DebugProbe { get; }
+    public ConfigEntry<bool> UiEnabled { get; }
+    public ConfigEntry<string> UiHotkey { get; }
 
     public PluginConfig(ConfigFile cfg)
     {
@@ -28,6 +30,8 @@ internal sealed class PluginConfig
         MaxAge = cfg.Bind("Youth", "MaxAge", 21, "Age ceiling for the youth-player heuristic.");
         IncludeLoanedOut = cfg.Bind("Youth", "IncludeLoanedOut", false, "Count youth players who are out on loan.");
         MinPlayers = cfg.Bind("Guard", "MinPlayers", 1, "Reads below this count are treated as failures and nothing is written.");
+        UiEnabled = cfg.Bind("Ui", "Enabled", true, "Show the in-game floating ball and youth panel overlay.");
+        UiHotkey = cfg.Bind("Ui", "Hotkey", "F8", "Hotkey that opens/closes the in-game youth panel.");
     }
 
     public SnapshotFrequency ParseFrequency() =>
@@ -50,6 +54,23 @@ internal sealed class PluginConfig
         }
         PluginLog.Warn($"Invalid Snapshot.ManualKey '{text}', falling back to F9.");
         return new KeyboardShortcut(KeyCode.F9);
+    }
+
+    public KeyboardShortcut ParseUiHotkey()
+    {
+        var text = UiHotkey.Value.Trim();
+        try
+        {
+            var parsed = KeyboardShortcut.Deserialize(text);
+            if (parsed.MainKey != KeyCode.None)
+                return parsed;
+        }
+        catch
+        {
+            // fall through to default
+        }
+        PluginLog.Warn($"Invalid Ui.Hotkey '{text}', falling back to F8.");
+        return new KeyboardShortcut(KeyCode.F8);
     }
 
     public string ResolveOutputDir()

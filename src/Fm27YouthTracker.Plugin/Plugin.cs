@@ -8,7 +8,7 @@ public sealed class Plugin : BasePlugin
 {
     public const string Guid = "com.fm27plugins.youthtracker";
     public const string Name = "FM27 Youth Tracker";
-    public const string Version = "0.1.0";
+    public const string Version = "0.2.0";
 
     public override void Load()
     {
@@ -27,16 +27,26 @@ public sealed class Plugin : BasePlugin
         if (probeEnabled)
             Probe.Configure(outputDir);
         var service = new SnapshotService(config, new GameBridge());
-        var hooked = GameHooks.TryInstall(() =>
+        var uiEnabled = config.UiEnabled.Value;
+        Action frameTick = () =>
         {
             service.OnUpdate();
             if (probeEnabled)
                 Probe.Tick();
-        });
+        };
+        var componentInstalled = Overlay.Install(service, config, frameTick, uiEnabled);
+        var hooked = componentInstalled ||
+                     GameHooks.TryInstall(() =>
+                     {
+                         frameTick();
+                         if (uiEnabled)
+                             Overlay.Tick();
+                     });
 
         PluginLog.Info(
             $"{Name} v{Version} loaded. Frequency={config.ParseFrequency()} Auto={config.AutoEnabled.Value} " +
-            $"ManualKey={config.ParseManualKey().MainKey} TickHook={(hooked ? "ok" : "missing")}");
+            $"ManualKey={config.ParseManualKey().MainKey} TickHook={(componentInstalled ? "behaviour" : hooked ? "harmony" : "missing")} " +
+            $"Ui={(componentInstalled && uiEnabled ? "ok" : "off")}");
         Log.LogInfo($"{Name} v{Version} loaded.");
     }
 }

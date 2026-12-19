@@ -8,13 +8,18 @@ public static class CsvExporter
     public static readonly string[] SnapshotHeader =
     {
         "snapshot_id", "captured_at", "season", "trigger", "player_uid",
-        "name", "age", "position", "ca", "pa",
+        "name", "age", "position", "ca", "pa", "ca_predicted",
     };
 
     public static readonly string[] RosterHeader =
     {
         "player_uid", "name", "birth_date", "first_seen_snapshot", "last_seen_snapshot",
-        "last_age", "last_position", "last_ca", "last_pa", "status",
+        "last_age", "last_position", "last_ca", "last_pa", "status", "last_ca_predicted",
+    };
+
+    public static readonly string[] RankingHeader =
+    {
+        "snapshot_id", "player_uid", "name", "age", "position", "ca", "pa", "ca_rank", "pa_rank", "ca_predicted",
     };
 
     public static List<SnapshotRow> LoadSnapshots(string path)
@@ -34,7 +39,7 @@ public static class CsvExporter
             }
 
             var f = CsvCodec.ParseLine(line);
-            if (f.Count < SnapshotHeader.Length)
+            if (f.Count < SnapshotHeader.Length - 1)
                 continue;
 
             rows.Add(new SnapshotRow
@@ -49,6 +54,7 @@ public static class CsvExporter
                 Position = f[7],
                 Ca = int.Parse(f[8], CultureInfo.InvariantCulture),
                 Pa = int.Parse(f[9], CultureInfo.InvariantCulture),
+                PredictedCa = f.Count > 10 ? int.Parse(f[10], CultureInfo.InvariantCulture) : 0,
             });
         }
 
@@ -70,6 +76,7 @@ public static class CsvExporter
                 r.Position,
                 r.Ca.ToString(CultureInfo.InvariantCulture),
                 r.Pa.ToString(CultureInfo.InvariantCulture),
+                r.PredictedCa.ToString(CultureInfo.InvariantCulture),
             })).Append("\r\n");
         }
 
@@ -96,7 +103,7 @@ public static class CsvExporter
             }
 
             var f = CsvCodec.ParseLine(line);
-            if (f.Count < RosterHeader.Length)
+            if (f.Count < RosterHeader.Length - 1)
                 continue;
 
             entries.Add(new RosterEntry
@@ -111,6 +118,7 @@ public static class CsvExporter
                 LastCa = int.Parse(f[7], CultureInfo.InvariantCulture),
                 LastPa = int.Parse(f[8], CultureInfo.InvariantCulture),
                 Status = f[9],
+                LastPredictedCa = f.Count > 10 ? int.Parse(f[10], CultureInfo.InvariantCulture) : 0,
             });
         }
 
@@ -135,6 +143,7 @@ public static class CsvExporter
                 e.LastCa.ToString(CultureInfo.InvariantCulture),
                 e.LastPa.ToString(CultureInfo.InvariantCulture),
                 e.Status,
+                e.LastPredictedCa.ToString(CultureInfo.InvariantCulture),
             })).Append("\r\n");
         }
 
@@ -143,4 +152,69 @@ public static class CsvExporter
 
     public static void WriteRoster(string path, IEnumerable<RosterEntry> entries) =>
         AtomicFile.WriteAllText(path, SerializeRoster(entries));
+
+    public static List<RankingRow> LoadRankings(string path)
+    {
+        var rows = new List<RankingRow>();
+        if (!File.Exists(path))
+            return rows;
+
+        var first = true;
+        foreach (var line in CsvCodec.ReadLines(path))
+        {
+            if (first)
+            {
+                first = false;
+                if (line.StartsWith("snapshot_id,", StringComparison.Ordinal))
+                    continue;
+            }
+
+            var f = CsvCodec.ParseLine(line);
+            if (f.Count < RankingHeader.Length - 1)
+                continue;
+
+            rows.Add(new RankingRow
+            {
+                SnapshotId = f[0],
+                PlayerUid = long.Parse(f[1], CultureInfo.InvariantCulture),
+                Name = f[2],
+                Age = int.Parse(f[3], CultureInfo.InvariantCulture),
+                Position = f[4],
+                Ca = int.Parse(f[5], CultureInfo.InvariantCulture),
+                Pa = int.Parse(f[6], CultureInfo.InvariantCulture),
+                CaRank = int.Parse(f[7], CultureInfo.InvariantCulture),
+                PaRank = int.Parse(f[8], CultureInfo.InvariantCulture),
+                PredictedCa = f.Count > 9 ? int.Parse(f[9], CultureInfo.InvariantCulture) : 0,
+            });
+        }
+
+        return rows;
+    }
+
+    public static string SerializeRankings(string snapshotId, IEnumerable<RankedPlayer> rankings)
+    {
+        var sb = new StringBuilder();
+        sb.Append(CsvCodec.Join(RankingHeader)).Append("\r\n");
+        foreach (var r in rankings)
+        {
+            sb.Append(CsvCodec.Join(new[]
+            {
+                snapshotId,
+                r.PlayerUid.ToString(CultureInfo.InvariantCulture),
+                r.Name,
+                r.Age.ToString(CultureInfo.InvariantCulture),
+                r.Position,
+                r.Ca.ToString(CultureInfo.InvariantCulture),
+                r.Pa.ToString(CultureInfo.InvariantCulture),
+                r.CaRank.ToString(CultureInfo.InvariantCulture),
+                r.PaRank.ToString(CultureInfo.InvariantCulture),
+                r.PredictedCa.ToString(CultureInfo.InvariantCulture),
+            })).Append("\r\n");
+        }
+
+        return sb.ToString();
+    }
+
+    public static void WriteRankings(string path, string snapshotId, IEnumerable<RankedPlayer> rankings) =>
+        AtomicFile.WriteAllText(path, SerializeRankings(snapshotId, rankings));
 }

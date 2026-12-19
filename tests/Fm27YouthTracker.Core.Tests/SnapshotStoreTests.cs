@@ -62,7 +62,7 @@ public class SnapshotStoreTests : IDisposable
     }
 
     [Fact]
-    public void Apply_same_snapshot_id_replaces_that_snapshot_only()
+    public void Apply_overwrites_previous_snapshot_and_ranking_with_latest_only()
     {
         SnapshotStore.Apply(_dir, Info("2026-07-01", "2026-27"), new[] { Player(1, "A", 16, "ST", 90, 120) });
         SnapshotStore.Apply(_dir, Info("2026-08-01", "2026-27", "auto_month"), new[] { Player(1, "A", 16, "ST", 93, 120), Player(2, "B", 15, "GK", 60, 100) });
@@ -70,14 +70,45 @@ public class SnapshotStoreTests : IDisposable
         var result = SnapshotStore.Apply(_dir, Info("2026-08-01", "2026-27", "manual"), new[] { Player(1, "A", 16, "ST", 94, 120) });
 
         Assert.Equal(1, result.WrittenRows);
+        Assert.Equal(1, result.TotalSnapshotRows);
+        Assert.Equal(1, result.RankingRows);
         var rows = CsvExporter.LoadSnapshots(SnapshotStore.SnapshotsPath(_dir));
-        Assert.Single(rows, r => r.SnapshotId == "2026-08-01");
-        Assert.Equal(94, rows.Single(r => r.SnapshotId == "2026-08-01").Ca);
-        Assert.Single(rows, r => r.SnapshotId == "2026-07-01");
+        var row = Assert.Single(rows);
+        Assert.Equal("2026-08-01", row.SnapshotId);
+        Assert.Equal(94, row.Ca);
+
+        var rankings = CsvExporter.LoadRankings(SnapshotStore.RankingsPath(_dir));
+        var ranked = Assert.Single(rankings);
+        Assert.Equal("2026-08-01", ranked.SnapshotId);
+        Assert.Equal(1, ranked.PaRank);
+        Assert.Equal(1, ranked.CaRank);
 
         var roster = CsvExporter.LoadRoster(SnapshotStore.RosterPath(_dir));
         Assert.Equal("departed", roster.Single(e => e.PlayerUid == 2).Status);
         Assert.Equal("active", roster.Single(e => e.PlayerUid == 1).Status);
+    }
+
+    [Fact]
+    public void Apply_writes_pa_ranking_sorted_with_shared_ranks()
+    {
+        var players = new[]
+        {
+            Player(1, "A", 17, "ST", 105, 130),
+            Player(2, "B", 16, "AMC", 99, 150),
+            Player(3, "C", 15, "DC", 88, 130),
+            Player(4, "D", 16, "GK", 70, 110),
+        };
+
+        var result = SnapshotStore.Apply(_dir, Info("2026-08-01", "2026-27"), players);
+
+        Assert.Equal(4, result.RankingRows);
+        var text = File.ReadAllText(SnapshotStore.RankingsPath(_dir), Encoding.UTF8);
+        Assert.StartsWith(string.Join(",", CsvExporter.RankingHeader) + "\r\n", text);
+
+        var rankings = CsvExporter.LoadRankings(SnapshotStore.RankingsPath(_dir));
+        Assert.Equal(new long[] { 2, 1, 3, 4 }, rankings.Select(r => r.PlayerUid).ToArray());
+        Assert.Equal(new[] { 1, 2, 2, 4 }, rankings.Select(r => r.PaRank).ToArray());
+        Assert.Equal(new[] { 2, 1, 3, 4 }, rankings.Select(r => r.CaRank).ToArray());
     }
 
     [Fact]
@@ -124,7 +155,7 @@ public class SnapshotStoreTests : IDisposable
 
         var last = SnapshotStore.LastSnapshot(_dir);
         Assert.NotNull(last);
-        Assert.Equal("2026-08-01", last!.SnapshotId);
+        Assert.Equal("2026-07-01", last!.SnapshotId);
         Assert.Equal("2026-27", last.Season);
     }
 
@@ -135,6 +166,7 @@ public class SnapshotStoreTests : IDisposable
             SnapshotStore.Apply(_dir, Info("2026-07-01", "2026-27"), Array.Empty<PlayerRecord>()));
         Assert.False(File.Exists(SnapshotStore.SnapshotsPath(_dir)));
         Assert.False(File.Exists(SnapshotStore.RosterPath(_dir)));
+        Assert.False(File.Exists(SnapshotStore.RankingsPath(_dir)));
     }
 
     [Fact]

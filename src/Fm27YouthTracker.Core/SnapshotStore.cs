@@ -4,9 +4,11 @@ public static class SnapshotStore
 {
     public const string SnapshotsFileName = "snapshots.csv";
     public const string RosterFileName = "players.csv";
+    public const string RankingFileName = "ranking.csv";
 
     public static string SnapshotsPath(string outputDir) => Path.Combine(outputDir, SnapshotsFileName);
     public static string RosterPath(string outputDir) => Path.Combine(outputDir, RosterFileName);
+    public static string RankingsPath(string outputDir) => Path.Combine(outputDir, RankingFileName);
 
     public static SnapshotMeta? LastSnapshot(string outputDir)
     {
@@ -26,9 +28,10 @@ public static class SnapshotStore
 
         var snapshotsPath = SnapshotsPath(outputDir);
         var rosterPath = RosterPath(outputDir);
+        var rankingsPath = RankingsPath(outputDir);
 
-        var existingSnapshots = CsvExporter.LoadSnapshots(snapshotsPath);
-        var newRows = players
+        // Only the most recent snapshot is kept: every Apply overwrites the previous snapshot rows.
+        var rows = players
             .OrderBy(p => p.Uid)
             .Select(p => new SnapshotRow
             {
@@ -42,17 +45,13 @@ public static class SnapshotStore
                 Position = p.Position,
                 Ca = p.Ca,
                 Pa = p.Pa,
+                PredictedCa = p.PredictedCa,
             })
             .ToList();
+        CsvExporter.WriteSnapshots(snapshotsPath, rows);
 
-        var mergedSnapshots = existingSnapshots
-            .Where(r => !string.Equals(r.SnapshotId, info.SnapshotId, StringComparison.Ordinal))
-            .Concat(newRows)
-            .OrderBy(r => r.SnapshotId, StringComparer.Ordinal)
-            .ThenBy(r => r.PlayerUid)
-            .ThenBy(r => r.Name, StringComparer.Ordinal)
-            .ToList();
-        CsvExporter.WriteSnapshots(snapshotsPath, mergedSnapshots);
+        var rankings = YouthRanking.Build(players);
+        CsvExporter.WriteRankings(rankingsPath, info.SnapshotId, rankings);
 
         var existingRoster = CsvExporter.LoadRoster(rosterPath);
         var (roster, added, removed) = RosterMerger.Merge(existingRoster, info.SnapshotId, players);
@@ -60,8 +59,9 @@ public static class SnapshotStore
 
         return new SnapshotApplyResult
         {
-            WrittenRows = newRows.Count,
-            TotalSnapshotRows = mergedSnapshots.Count,
+            WrittenRows = rows.Count,
+            TotalSnapshotRows = rows.Count,
+            RankingRows = rankings.Count,
             RosterActive = roster.Count(e => e.Status == "active"),
             RosterDeparted = roster.Count(e => e.Status == "departed"),
             RosterAdded = added,

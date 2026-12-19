@@ -41,6 +41,7 @@ internal static class Probe
     private static readonly HashSet<string> _synthDone = new();
     private static readonly HashSet<string> _listSeen = new();
     private static int _listCbCount;
+    private static bool _abilityProbeDone;
 
     public static void Configure(string outputDir) => _dir = outputDir;
 
@@ -910,5 +911,231 @@ internal static class Probe
         {
             return $"<err:{ex.GetType().Name}>";
         }
+    }
+
+    internal static bool IsConfigured => _dir.Length > 0;
+
+    internal static void RunAbilityProbe(Bindings b, TypedValue item, string sourceLabel)
+    {
+        if (_abilityProbeDone || _dir.Length == 0 || b is null || item is null)
+            return;
+        _abilityProbeDone = true;
+        var sb = new StringBuilder();
+        void Flush()
+        {
+            try { File.WriteAllText(Path.Combine(_dir, "probe-caprobe.txt"), sb.ToString(), Encoding.UTF8); } catch { }
+        }
+        try
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            try
+            {
+                var set = PropertyIdentifierSet.Instance;
+                var dict = set?.m_idToInfo;
+                if (dict is not null)
+                {
+                    var en = dict.GetEnumerator();
+                    while (en.MoveNext())
+                    {
+                        string? nm = null;
+                        try { nm = en.Current.Value?.Name; } catch { }
+                        if (string.IsNullOrEmpty(nm))
+                            continue;
+                        if (nm.Contains("Ability", StringComparison.OrdinalIgnoreCase) ||
+                            nm.Contains("Current", StringComparison.OrdinalIgnoreCase) ||
+                            nm.Contains("Potential", StringComparison.OrdinalIgnoreCase) ||
+                            nm == "CA" || nm == "PA")
+                            names.Add(nm);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("ENUMERR " + ex.GetType().Name + ": " + ex.Message);
+            }
+            foreach (var extra in new[]
+                     {
+                         "PlayerCurrentAbility", "PlayerPotentialAbility", "CurrentAbility", "PotentialAbility",
+                         "PerceivedPotentialAbility", "CurrentAbilityStarRange", "PotentialAbilityStarRange",
+                         "DebugStaffOpinionOfCA", "DebugStaffOpinionOfPA", "UniqueId", "Name",
+                     })
+                names.Add(extra);
+            var sorted = names.ToList();
+            sorted.Sort(StringComparer.Ordinal);
+            sb.AppendLine($"source={sourceLabel}");
+            sb.AppendLine($"total matching property names: {sorted.Count}");
+            foreach (var n in sorted)
+                sb.AppendLine("NAME " + n);
+
+            var copy = TypedValue.CreateCopyFrom(item);
+            var sp = ToSpan("fm27yt/capprobe/" + (++_cbSeq));
+            sb.AppendLine($"source={sourceLabel}");
+            sb.AppendLine($"copy ok, setting synthetic root");
+            Flush();
+            var root = b.Set(ref sp, copy, Bindings.NodeFlags.Temporary, Bindings.SetFlags.UpdateHandler);
+            _keep.Add(root);
+            sb.AppendLine($"root valid={root.IsValid()}");
+            Flush();
+            var nonEmpty = 0;
+            var bound = 0;
+            var nullVals = 0;
+            foreach (var n in sorted)
+            {
+                if (n.Length > 48)
+                    continue;
+                Flush();
+                try
+                {
+                    var r = root;
+                    var rel = ToSpan(n);
+                    TypedValue? captured = null;
+                    Action<Bindings.Key, TypedValue> act = (k, v) =>
+                    {
+                        if (v is not null)
+                            captured = v;
+                    };
+                    Bindings.ValueChangedCallback cb = act;
+                    _keep.Add(act);
+                    _keep.Add(cb);
+                    var key = b.Bind(ref r, ref rel, b, cb);
+                    _keep.Add(key);
+                    bound++;
+                    if (captured is null)
+                    {
+                        try
+                        {
+                            var got = b.Get(ref key);
+                            if (got is not null)
+                                captured = got;
+                        }
+                        catch { }
+                    }
+                    if (captured is null)
+                    {
+                        nullVals++;
+                        continue;
+                    }
+                    var desc = DescribeTyped(captured);
+                    if (!desc.StartsWith("Object(<null", StringComparison.Ordinal))
+                    {
+                        nonEmpty++;
+                        sb.AppendLine($"VAL {n} => {desc} |{InspectTyped(captured)}");
+                    }
+                    else if (n is "PlayerCurrentAbility" or "PlayerPotentialAbility" or "CurrentAbility" or "PotentialAbility"
+                        or "PerceivedPotentialAbility" or "CurrentAbilityStarRange" or "PotentialAbilityStarRange"
+                        or "DebugStaffOpinionOfCA" or "DebugStaffOpinionOfPA")
+                    {
+                        sb.AppendLine($"EMPTY {n} => {desc} |{InspectTyped(captured)}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    sb.AppendLine($"ERR {n}: {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+            // Paths used by the v13 skin patch hidden-attributes panel (and context lookup).
+            var extraPaths = new[]
+            {
+                "AttributeAdaptabilitySJTA", "AttributeAmbitionSJTA", "AttributeControversy", "AttributeLoyalty",
+                "AttributePressureSJTA", "AttributeProfessionalism", "AttributeSportsmanship", "AttributeTemperament",
+                "Versatility", "Consistency", "DirtinessSJTA", "ImportantMatches", "InjuryProneness",
+                "player.playercurrentability", "player.playerpotentialability",
+                "player.TransferValueRange.BaseAskingPrice", "player.AttributeAdaptabilitySJTA",
+                "player.AttributeAmbitionSJTA",
+                "TransferValueRange.BaseAskingPrice", "TransferValueRange",
+                "Person.PlayerCurrentAbility", "Person.PlayerPotentialAbility",
+            };
+            foreach (var n in extraPaths)
+            {
+                Flush();
+                try
+                {
+                    var r = root;
+                    var rel = ToSpan(n);
+                    TypedValue? captured = null;
+                    Action<Bindings.Key, TypedValue> act = (k, v) =>
+                    {
+                        if (v is not null)
+                            captured = v;
+                    };
+                    Bindings.ValueChangedCallback cb = act;
+                    _keep.Add(act);
+                    _keep.Add(cb);
+                    var key = b.Bind(ref r, ref rel, b, cb);
+                    _keep.Add(key);
+                    if (captured is null)
+                    {
+                        try
+                        {
+                            var got = b.Get(ref key);
+                            if (got is not null)
+                                captured = got;
+                        }
+                        catch { }
+                    }
+                    sb.AppendLine(captured is null
+                        ? $"EXTRA {n} => <null>"
+                        : $"EXTRA {n} => {DescribeTyped(captured)} |{InspectTyped(captured)}");
+                }
+                catch (Exception ex)
+                {
+                    sb.AppendLine($"EXTRA-ERR {n}: {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+            foreach (var ctxName in new[] { "player", "Player", "person" })
+            {
+                Flush();
+                try
+                {
+                    var rk = root;
+                    var cs = ToSpan(ctxName);
+                    var ck = b.FindContext(ref rk, ref cs);
+                    sb.AppendLine($"CTX {ctxName} valid={ck.IsValid()} key={ck.m_key}");
+                    if (!ck.IsValid())
+                        continue;
+                    foreach (var relPath in new[]
+                             {
+                                 "playercurrentability", "playerpotentialability",
+                                 "AttributeAdaptabilitySJTA", "TransferValueRange.BaseAskingPrice", "Name",
+                             })
+                    {
+                        Flush();
+                        try
+                        {
+                            var r = ck;
+                            var rel = ToSpan(relPath);
+                            TypedValue? captured = null;
+                            Action<Bindings.Key, TypedValue> act = (k, v) =>
+                            {
+                                if (v is not null)
+                                    captured = v;
+                            };
+                            Bindings.ValueChangedCallback cb = act;
+                            _keep.Add(act);
+                            _keep.Add(cb);
+                            var key = b.Bind(ref r, ref rel, b, cb);
+                            _keep.Add(key);
+                            sb.AppendLine(captured is null
+                                ? $"CTXVAL {ctxName}.{relPath} => <null>"
+                                : $"CTXVAL {ctxName}.{relPath} => {DescribeTyped(captured)} |{InspectTyped(captured)}");
+                        }
+                        catch (Exception ex)
+                        {
+                            sb.AppendLine($"CTXVAL-ERR {ctxName}.{relPath}: {ex.GetType().Name}: {ex.Message}");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    sb.AppendLine($"CTX-ERR {ctxName}: {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+            sb.AppendLine($"bound={bound} null={nullVals} non-empty bindings: {nonEmpty}");
+        }
+        catch (Exception ex)
+        {
+            sb.AppendLine("TOPERR " + ex);
+        }
+        try { File.WriteAllText(Path.Combine(_dir, "probe-caprobe.txt"), sb.ToString(), Encoding.UTF8); } catch { }
     }
 }
