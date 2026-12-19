@@ -1,0 +1,16 @@
+# 游戏目录与逆向产物
+dump.cs
+DummyDll/
+il2cpp_dump/
+BepInEx/
+
+# 构建产物
+bin/
+obj/
+.vs/
+*.user
+
+# 临时输出
+out/
+tmp/
+*.log
