@@ -87,6 +87,7 @@ public sealed class GameBridge
     private readonly List<object> _rootKeep = new();
     private bool _playersUnavailableLogged;
     private readonly Dictionary<string, List<TypedValue>> _playersCache = new(StringComparer.Ordinal);
+    private Dictionary<long, TypedValue> _playerReferences = new();
     private readonly HashSet<string> _playerListsBound = new(StringComparer.Ordinal);
     private int _synthSeq;
     private bool _rootBound;
@@ -101,6 +102,9 @@ public sealed class GameBridge
     private int _failUid;
     private int _failEx;
     private readonly HashSet<string> _unknownPositions = new(StringComparer.Ordinal);
+
+    public bool TryGetPlayerReference(long uid, out TypedValue? reference) =>
+        _playerReferences.TryGetValue(uid, out reference);
 
     public DateOnly? TryReadGameDate()
     {
@@ -128,6 +132,7 @@ public sealed class GameBridge
             return null;
 
         var players = new List<PlayerRecord>();
+        var playerReferences = new Dictionary<long, TypedValue>();
         var seen = new HashSet<long>();
         _realCaSeen = 0;
         _realPaSeen = 0;
@@ -187,6 +192,7 @@ public sealed class GameBridge
                 if (!seen.Add(rec.Uid))
                     continue;
                 players.Add(rec);
+                playerReferences[rec.Uid] = item;
             }
         }
 
@@ -199,6 +205,7 @@ public sealed class GameBridge
         }
         if (players.Count == 0)
             return null;
+        _playerReferences = playerReferences;
         if (failed > 0)
             PluginLog.Warn($"GameBridge: {failed}/{listed} 名球员未能解析，已跳过。");
         if (skippedAge > 0)

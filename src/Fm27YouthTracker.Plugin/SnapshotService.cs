@@ -117,6 +117,29 @@ internal sealed class SnapshotService
         return true;
     }
 
+    public bool HasGameDate() => ReadGameDate() is not null;
+
+    public bool OpenPlayer(long uid)
+    {
+        // Resolve against the currently loaded save before using a game reference.
+        var reading = Read();
+        if (reading is null)
+        {
+            LastStatus = "无法刷新球员引用，请载入存档后重试";
+            return false;
+        }
+        CurrentReading = reading;
+        if (!_bridge.TryGetPlayerReference(uid, out var reference) || reference is null)
+        {
+            LastStatus = "球员已不在当前青训名单中，请刷新名单";
+            return false;
+        }
+
+        var opened = PlayerNavigator.TryOpen(reference, out var status);
+        LastStatus = status;
+        return opened;
+    }
+
     public void AutoTick()
     {
         if (!_config.AutoEnabled.Value)

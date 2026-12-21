@@ -25,6 +25,7 @@
     <Reference Include="$(InteropDir)\SI.Bindable.Reference.Core.dll" Private="false" />
     <Reference Include="$(InteropDir)\FM.UI.dll" Private="false" />
     <Reference Include="$(InteropDir)\FM.GamePlugin.dll" Private="false" />
+    <Reference Include="$(InteropDir)\Unity.Addressables.dll" Private="false" />
     <Reference Include="$(InteropDir)\UnityEngine.CoreModule.dll" Private="false" />
     <Reference Include="$(InteropDir)\UnityEngine.IMGUIModule.dll" Private="false" />
     <Reference Include="$(InteropDir)\UnityEngine.UIElementsModule.dll" Private="false" />
