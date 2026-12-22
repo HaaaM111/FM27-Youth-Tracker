@@ -32,7 +32,8 @@ public class YouthOverlayBehaviour : MonoBehaviour
 
 internal static partial class Overlay
 {
-    private const float BallSize = 58f;
+    private const float BallWidth = 144f;
+    private const float BallHeight = 32f;
     private const float RowHeight = 34f;
     private const float CompactWidth = 620f;
 
@@ -112,7 +113,12 @@ internal static partial class Overlay
     private static GUIStyle? _ballStyle;
     private static GUIStyle? _ballActiveStyle;
     private static Texture2D? _ballTex;
+    private static Texture2D? _ballHoverTex;
     private static Texture2D? _ballActiveTex;
+    private static Texture2D? _dotTex;
+    private static GUIStyle? _ballHoverStyle;
+    private static GUIStyle? _ballBadgeStyle;
+    private static GUIStyle? _ballKeyStyle;
     private static GUIStyle? _titleStyle;
     private static GUIStyle? _infoStyle;
     private static GUIStyle? _headerStyle;
@@ -394,7 +400,7 @@ internal static partial class Overlay
         var panelRect = default(Rect);
         if (_installed && _uiEnabled && _worldVisible && _ballInitialized && TryGetOverlayCursor(out cursor))
         {
-            ballRect = new Rect(_ballPos.x, _ballPos.y, BallSize, BallSize);
+            ballRect = new Rect(_ballPos.x, _ballPos.y, BallWidth, BallHeight);
             if (_open)
                 panelRect = PanelRect();
             shouldBlock = ballRect.Contains(cursor) || (_open && panelRect.Contains(cursor));
@@ -725,9 +731,9 @@ internal static partial class Overlay
 
         const float gap = 8f;
         const float margin = 8f;
-        var ballCenterX = _ballPos.x + BallSize * 0.5f;
+        var ballCenterX = _ballPos.x + BallWidth * 0.5f;
         var x = ballCenterX - panelW * 0.5f;
-        var y = _ballPos.y + BallSize + gap;
+        var y = _ballPos.y + BallHeight + gap;
         if (y + panelH > h - margin)
         {
             var above = _ballPos.y - gap - panelH;
@@ -863,8 +869,10 @@ internal static partial class Overlay
             return;
 
         _whiteTex = MakeSolidTexture(1, 1, Color.white);
-        _ballTex = MakeCircleTexture(64, new Color(0.06f, 0.23f, 0.25f, 0.98f), AccentColor);
-        _ballActiveTex = MakeCircleTexture(64, new Color(0.03f, 0.40f, 0.36f, 0.98f), new Color(0.55f, 0.97f, 0.86f, 1f));
+        _ballTex = MakeCapsuleTexture(96, 32, new Color(0.055f, 0.086f, 0.129f, 0.90f), new Color(0.20f, 0.31f, 0.38f, 0.95f), 1.25f);
+        _ballHoverTex = MakeCapsuleTexture(96, 32, new Color(0.082f, 0.145f, 0.192f, 0.98f), AccentColor, 1.4f);
+        _ballActiveTex = MakeCapsuleTexture(96, 32, new Color(0.043f, 0.220f, 0.208f, 0.98f), new Color(0.45f, 0.94f, 0.84f, 1f), 1.5f);
+        _dotTex = MakeCircleTexture(16, Color.white, Color.white);
 
         _font = CreateFont();
         _titleStyle = MakeLabelStyle(22, FontStyle.Bold, TextColor, TextAnchor.MiddleLeft);
@@ -881,7 +889,9 @@ internal static partial class Overlay
         _mutedStyle = MakeLabelStyle(13, FontStyle.Normal, MutedColor, TextAnchor.MiddleLeft);
         _footerStyle = MakeLabelStyle(13, FontStyle.Normal, MutedColor, TextAnchor.MiddleLeft);
         _hintStyle = MakeLabelStyle(13, FontStyle.Normal, MutedColor, TextAnchor.MiddleRight);
-        _ballTextStyle = MakeLabelStyle(15, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+        _ballTextStyle = MakeLabelStyle(13, FontStyle.Bold, TextColor, TextAnchor.MiddleLeft);
+        _ballBadgeStyle = MakeLabelStyle(12, FontStyle.Bold, AccentColor, TextAnchor.MiddleCenter);
+        _ballKeyStyle = MakeLabelStyle(11, FontStyle.Normal, MutedColor, TextAnchor.MiddleCenter);
 
         _buttonStyle = MakeButtonStyle(RaisedColor, DividerColor, SurfaceColor, TextColor);
         _buttonHoverStyle = MakeButtonStyle(DividerColor, DividerColor, SurfaceColor, Color.white);
@@ -900,7 +910,11 @@ internal static partial class Overlay
         _roundedStyle = MakeBoxStyle(MakeRoundedTexture(32, 10, Color.white));
         _roundedStyle.border = new RectOffset { left = 10, right = 10, top = 10, bottom = 10 };
         _ballStyle = MakeBoxStyle(_ballTex);
+        _ballStyle.border = new RectOffset { left = 18, right = 18, top = 0, bottom = 0 };
+        _ballHoverStyle = MakeBoxStyle(_ballHoverTex);
+        _ballHoverStyle.border = new RectOffset { left = 18, right = 18, top = 0, bottom = 0 };
         _ballActiveStyle = MakeBoxStyle(_ballActiveTex);
+        _ballActiveStyle.border = new RectOffset { left = 18, right = 18, top = 0, bottom = 0 };
         _stylesReady = true;
     }
 
@@ -1010,6 +1024,36 @@ internal static partial class Overlay
         return tex;
     }
 
+    private static Texture2D MakeCapsuleTexture(int width, int height, Color fill, Color rim, float rimThickness)
+    {
+        var tex = new Texture2D(width, height);
+        var radius = (height - 1) * 0.5f;
+        var leftCenter = radius;
+        var rightCenter = width - 1 - radius;
+        var centerY = (height - 1) * 0.5f;
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var cx = Mathf.Clamp(x, leftCenter, rightCenter);
+                var dx = x - cx;
+                var dy = y - centerY;
+                var dist = Mathf.Sqrt(dx * dx + dy * dy);
+                var alpha = Mathf.Clamp01(radius - dist + 0.5f);
+                var rimMix = Mathf.Clamp01((dist - (radius - rimThickness)) / Mathf.Max(0.5f, rimThickness));
+                var col = new Color(
+                    Mathf.Lerp(fill.r, rim.r, rimMix),
+                    Mathf.Lerp(fill.g, rim.g, rimMix),
+                    Mathf.Lerp(fill.b, rim.b, rimMix),
+                    Mathf.Lerp(fill.a, rim.a, rimMix) * alpha);
+                tex.SetPixel(x, y, col);
+            }
+        }
+        tex.Apply();
+        tex.hideFlags = HideFlags.HideAndDontSave;
+        return tex;
+    }
+
     private static Texture2D MakeRoundedTexture(int size, int radius, Color color)
     {
         var tex = new Texture2D(size, size);
@@ -1089,16 +1133,16 @@ internal static partial class Overlay
         if (!_ballInitialized && w > 320 && h > 240)
         {
             _ballInitialized = true;
-            // Top-center stays clear of FM's edge navigation arrows and header buttons.
-            _ballPos = new Vector2(w * 0.5f - BallSize * 0.5f, 6f);
-            PluginLog.Info($"Overlay: 悬浮球初始位置 ({_ballPos.x:0},{_ballPos.y:0}) 屏幕 {w}x{h}");
+            // Top-center capsule stays clear of FM's edge navigation arrows and takes minimal height.
+            _ballPos = new Vector2(w * 0.5f - BallWidth * 0.5f, 8f);
+            PluginLog.Info($"Overlay: 入口胶囊初始位置 ({_ballPos.x:0},{_ballPos.y:0}) 屏幕 {w}x{h}");
         }
         if (!_ballInitialized)
             return;
-        _ballPos.x = Mathf.Clamp(_ballPos.x, 6f, Mathf.Max(6f, w - BallSize - 6f));
-        _ballPos.y = Mathf.Clamp(_ballPos.y, 6f, Mathf.Max(6f, h - BallSize - 6f));
+        _ballPos.x = Mathf.Clamp(_ballPos.x, 6f, Mathf.Max(6f, w - BallWidth - 6f));
+        _ballPos.y = Mathf.Clamp(_ballPos.y, 6f, Mathf.Max(6f, h - BallHeight - 6f));
 
-        var rect = new Rect(_ballPos.x, _ballPos.y, BallSize, BallSize);
+        var rect = new Rect(_ballPos.x, _ballPos.y, BallWidth, BallHeight);
         var e = Event.current;
         var hover = e is not null && rect.Contains(e.mousePosition);
 
@@ -1117,8 +1161,8 @@ internal static partial class Overlay
                 if ((next - _ballPos).sqrMagnitude > 1f)
                     _dragMoved = true;
                 _ballPos = new Vector2(
-                    Mathf.Clamp(next.x, 6f, Mathf.Max(6f, w - BallSize - 6f)),
-                    Mathf.Clamp(next.y, 6f, Mathf.Max(6f, h - BallSize - 6f)));
+                    Mathf.Clamp(next.x, 6f, Mathf.Max(6f, w - BallWidth - 6f)),
+                    Mathf.Clamp(next.y, 6f, Mathf.Max(6f, h - BallHeight - 6f)));
                 e.Use();
             }
             else if (_dragging && (e.type == EventType.MouseUp || e.type == EventType.MouseLeaveWindow))
@@ -1130,15 +1174,53 @@ internal static partial class Overlay
             }
         }
 
-        var ballStyle = _open ? _ballActiveStyle : _ballStyle;
-        if (ballStyle is not null)
+        // Soft drop shadow for subtle depth against game chrome
+        DrawRounded(new Rect(rect.x, rect.y + 2f, rect.width, rect.height), new Color(0f, 0f, 0f, 0.28f));
+
+        var capsuleStyle = _open ? _ballActiveStyle : hover ? _ballHoverStyle : _ballStyle;
+        if (capsuleStyle is not null)
         {
-            GUI.color = new Color(1f, 1f, 1f, hover || _open ? 1f : 0.9f);
-            GUI.Box(rect, GUIContent.none, ballStyle);
+            GUI.color = Color.white;
+            GUI.Box(rect, GUIContent.none, capsuleStyle);
+        }
+
+        var reading = _service?.CurrentReading;
+        var count = reading?.Players.Count ?? 0;
+
+        // Status indicator dot on the left
+        if (_dotTex is not null)
+        {
+            var dotColor = _open ? new Color(0.55f, 0.98f, 0.87f, 1f) :
+                count > 0 ? AccentColor : MutedColor;
+            GUI.color = dotColor;
+            GUI.DrawTexture(new Rect(rect.x + 12f, rect.y + (rect.height - 8f) * 0.5f, 8f, 8f), _dotTex);
             GUI.color = Color.white;
         }
+
+        // Primary label
         if (_ballTextStyle is not null)
-            GUI.Label(rect, "青训", _ballTextStyle);
+        {
+            _ballTextStyle.normal.textColor = _open || hover ? Color.white : TextColor;
+            GUI.Label(new Rect(rect.x + 25f, rect.y, 40f, rect.height), "青训", _ballTextStyle);
+        }
+
+        // Player count badge
+        var badgeRect = new Rect(rect.x + 62f, rect.y + 7f, 34f, rect.height - 14f);
+        DrawRounded(badgeRect, _open ? new Color(0.02f, 0.14f, 0.13f, 0.85f) : new Color(0.03f, 0.05f, 0.08f, 0.65f));
+        if (_ballBadgeStyle is not null)
+        {
+            _ballBadgeStyle.normal.textColor = count > 0 ? AccentColor : MutedColor;
+            GUI.Label(badgeRect, count > 0 ? count.ToString(CultureInfo.InvariantCulture) : "—", _ballBadgeStyle);
+        }
+
+        // Subtle divider + hotkey/chevron chip on the right
+        DrawRect(new Rect(rect.x + 102f, rect.y + 8f, 1f, rect.height - 16f), DividerColor);
+        if (_ballKeyStyle is not null)
+        {
+            var keyText = _open ? "▴" : (_toggleKey.MainKey == KeyCode.None ? "▾" : _toggleKey.MainKey.ToString());
+            _ballKeyStyle.normal.textColor = _open || hover ? TextColor : MutedColor;
+            GUI.Label(new Rect(rect.x + 105f, rect.y, 32f, rect.height), keyText, _ballKeyStyle);
+        }
     }
 
     private static IReadOnlyList<RankedPlayer> GetRanking(YouthSquadReading reading)
