@@ -6,6 +6,16 @@ namespace Fm27YouthTracker.Plugin;
 
 internal static class GameWorldState
 {
+    public static bool IsAtMenu()
+    {
+        try
+        {
+            var manager = MultiplayerManager.Instance;
+            return manager is not null && manager.GameState is GameState.MainMenu or GameState.Boot;
+        }
+        catch { return false; }
+    }
+
     public static bool IsActive()
     {
         try

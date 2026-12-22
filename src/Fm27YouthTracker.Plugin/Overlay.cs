@@ -30,7 +30,7 @@ public class YouthOverlayBehaviour : MonoBehaviour
     }
 }
 
-internal static class Overlay
+internal static partial class Overlay
 {
     private const float BallSize = 58f;
     private const float RowHeight = 34f;
@@ -56,6 +56,7 @@ internal static class Overlay
     private static bool _worldVisible;
     private static bool _saveReady;
     private static float _nextSaveCheck;
+    private static float _nextDisplayDateCheck;
 
     private static bool _open;
     private static bool _sortByCa;
@@ -71,7 +72,8 @@ internal static class Overlay
     private static bool _pendingRefresh;
     private static bool _pendingSnapshot;
     private static long? _pendingPlayerUid;
-    private static long? _pressedPlayerUid;
+    private static PlayerRecord? _pendingFavorite;
+    private static PlayerRecord? _pendingHistory;
     private static string? _pressedControl;
     private static int _retryLeft;
     private static bool _retrySnapshot;
@@ -215,7 +217,24 @@ internal static class Overlay
             if (IsHotkeyJustPressed(_toggleKey.MainKey, out var hotkeySource))
                 TogglePanel(hotkeySource);
 
-            if (_pendingPlayerUid is long playerUid)
+            if (_open && Time.realtimeSinceStartup >= _nextDisplayDateCheck)
+            {
+                _nextDisplayDateCheck = Time.realtimeSinceStartup + 2f;
+                if (_service?.DisplayDateIsStale() == true && !_pendingSnapshot)
+                    _pendingRefresh = true;
+            }
+
+            if (_pendingFavorite is { } favorite)
+            {
+                _pendingFavorite = null;
+                _service?.ToggleFavorite(favorite);
+            }
+            else if (_pendingHistory is { } history)
+            {
+                _pendingHistory = null;
+                OpenHistory(history);
+            }
+            else if (_pendingPlayerUid is long playerUid)
             {
                 _pendingPlayerUid = null;
                 if (_service?.OpenPlayer(playerUid) == true)
@@ -287,7 +306,7 @@ internal static class Overlay
 
     private static void UpdateWorldVisibility()
     {
-        var active = GameWorldState.IsActive();
+        var active = GameWorldState.IsActive() && _service?.ProfileReady == true;
         var now = Time.realtimeSinceStartup;
         if (!active)
         {
@@ -296,7 +315,7 @@ internal static class Overlay
         }
         else if (!_saveReady && now >= _nextSaveCheck)
         {
-            _saveReady = _service?.HasGameDate() == true;
+            _saveReady = _service?.ProfileReady == true;
             _nextSaveCheck = now + 0.5f;
         }
 
@@ -313,11 +332,14 @@ internal static class Overlay
         else
         {
             _open = false;
+            CancelSearchFocus();
             _dragging = false;
             _scrollDragging = false;
             _pressedControl = null;
-            _pressedPlayerUid = null;
+            _pressedRow = null;
             _pendingPlayerUid = null;
+            _pendingFavorite = null;
+            _pendingHistory = null;
             _pendingRefresh = false;
             _pendingSnapshot = false;
             _retryLeft = 0;
@@ -377,6 +399,8 @@ internal static class Overlay
                 panelRect = PanelRect();
             shouldBlock = ballRect.Contains(cursor) || (_open && panelRect.Contains(cursor));
         }
+        if (_installed && _uiEnabled && _worldVisible && _open && _searchFocused && Application.isFocused)
+            shouldBlock = true;
         if (shouldBlock)
             UpdatePanelBlockers(ballRect, panelRect);
         else
@@ -724,6 +748,7 @@ internal static class Overlay
     private static void TogglePanel(string reason)
     {
         _open = !_open;
+        if (!_open) CancelSearchFocus();
         _pressedControl = null;
         PluginLog.Info($"Overlay: 面板 {(_open ? "打开" : "关闭")}（{reason}）");
         if (_open)
@@ -784,7 +809,7 @@ internal static class Overlay
 
     public static void Draw()
     {
-        if (!_installed || !_uiEnabled || !_worldVisible)
+        if (!_installed || !_uiEnabled || !_worldVisible || _service?.ProfileReady != true)
             return;
         try
         {
@@ -1057,45 +1082,6 @@ internal static class Overlay
         }
     }
 
-    private static long? HandlePlayerNameInput(
-        Rect listRect, float nameX, float nameWidth, float scrollY, IReadOnlyList<RankedPlayer> players)
-    {
-        var e = Event.current;
-        if (e is null)
-            return null;
-
-        long? hoveredUid = null;
-        var nameColumn = new Rect(listRect.x + nameX, listRect.y, nameWidth, listRect.height);
-        if (listRect.Contains(e.mousePosition) && nameColumn.Contains(e.mousePosition))
-        {
-            var index = Mathf.FloorToInt((e.mousePosition.y - listRect.y + scrollY) / RowHeight);
-            if (index >= 0 && index < players.Count)
-                hoveredUid = players[index].PlayerUid;
-        }
-
-        if (e.type == EventType.MouseDown && e.button == 0)
-        {
-            _pressedPlayerUid = hoveredUid;
-            if (hoveredUid.HasValue)
-                e.Use();
-        }
-        else if (e.type == EventType.MouseUp && e.button == 0)
-        {
-            if (_pressedPlayerUid.HasValue)
-            {
-                if (_pressedPlayerUid == hoveredUid)
-                    _pendingPlayerUid = hoveredUid;
-                e.Use();
-            }
-            _pressedPlayerUid = null;
-        }
-        else if (e.type == EventType.MouseLeaveWindow)
-        {
-            _pressedPlayerUid = null;
-        }
-        return hoveredUid;
-    }
-
     private static void DrawBall()
     {
         var w = Screen.width;
@@ -1153,247 +1139,6 @@ internal static class Overlay
         }
         if (_ballTextStyle is not null)
             GUI.Label(rect, "青训", _ballTextStyle);
-    }
-
-    private static void DrawPanel()
-    {
-        var pr = PanelRect();
-        var px = pr.x;
-        var py = pr.y;
-        var panelW = pr.width;
-        var panelH = pr.height;
-        var compact = panelW < CompactWidth;
-        var dense = panelH < 420f;
-        var pad = panelW < 420f ? 10f : 18f;
-        var headerH = compact ? (dense ? 92f : 110f) : (dense ? 62f : 76f);
-
-        DrawRounded(new Rect(px - 3f, py + 5f, panelW + 6f, panelH + 2f), new Color(0f, 0f, 0f, 0.14f));
-        DrawRounded(new Rect(px - 1f, py + 3f, panelW + 2f, panelH), new Color(0f, 0f, 0f, 0.20f));
-        DrawRounded(pr, PanelColor);
-
-        var reading = _service?.CurrentReading;
-        var titleY = py + (dense ? 7f : 12f);
-        GUI.Label(new Rect(px + pad, titleY, compact ? panelW - pad * 2f : panelW - 240f, 30f),
-            "青训成长追踪器", _titleStyle);
-        var info = reading is null
-            ? "载入青训数据后可查看排名"
-            : string.Format(CultureInfo.InvariantCulture, "{0:yyyy-MM-dd}  ·  {1} 赛季  ·  {2} 名球员",
-                reading.GameDate, reading.Season, reading.Players.Count);
-        GUI.Label(new Rect(px + pad, titleY + 32f, panelW - pad * 2f, 20f), info, _infoStyle);
-
-        var buttonY = compact ? py + (dense ? 55f : 70f) : py + (dense ? 15f : 22f);
-        var buttonH = dense ? 28f : 32f;
-        var scale = Mathf.Min(1f, Mathf.Max(0.5f, (panelW - pad * 2f) / 206f));
-        var closeW = 50f * scale;
-        var snapshotW = 82f * scale;
-        var refreshW = 54f * scale;
-        var gap = 7f * scale;
-        var closeRect = new Rect(px + panelW - pad - closeW, buttonY, closeW, buttonH);
-        var snapRect = new Rect(closeRect.x - gap - snapshotW, buttonY, snapshotW, buttonH);
-        var refreshRect = new Rect(snapRect.x - gap - refreshW, buttonY, refreshW, buttonH);
-        Clickable("close", closeRect, "关闭", _buttonStyle, () =>
-        {
-            _open = false;
-            _pressedPlayerUid = null;
-            PluginLog.Info("Overlay: 面板 关闭（button）");
-        }, _buttonHoverStyle);
-        Clickable("snapshot", snapRect, "保存快照", _buttonAccentStyle, () =>
-        {
-            _pendingSnapshot = true;
-            _pendingRefresh = false;
-        }, _buttonAccentHoverStyle);
-        Clickable("refresh", refreshRect, "刷新", _buttonStyle, () =>
-        {
-            _pendingRefresh = true;
-            _pendingSnapshot = false;
-        }, _buttonHoverStyle);
-
-        var dividerY = py + headerH;
-        DrawRect(new Rect(px + pad, dividerY, panelW - pad * 2f, 1f), DividerColor);
-        DrawRect(new Rect(px + pad, dividerY, Mathf.Min(42f, panelW - pad * 2f), 2f), AccentColor);
-
-        var tabsY = dividerY + 10f;
-        var tabW = compact ? 76f : 94f;
-        var tabH = 30f;
-        var tabStart = px + pad;
-        if (panelW >= 390f)
-        {
-            GUI.Label(new Rect(tabStart, tabsY, 57f, tabH), "排行榜", _headerStyle);
-            tabStart += 62f;
-        }
-        Clickable("tab-pa", new Rect(tabStart, tabsY, tabW, tabH), "PA 潜力",
-            _sortByCa ? _tabStyle : _tabActiveStyle, () => { _sortByCa = false; _scroll = default; },
-            _sortByCa ? _buttonHoverStyle : null);
-        Clickable("tab-ca", new Rect(tabStart + tabW + 6f, tabsY, tabW, tabH), "CA 能力",
-            _sortByCa ? _tabActiveStyle : _tabStyle, () => { _sortByCa = true; _scroll = default; },
-            _sortByCa ? null : _buttonHoverStyle);
-        if (panelW >= 700f)
-            GUI.Label(new Rect(tabStart + tabW * 2f + 14f, tabsY, px + panelW - pad - (tabStart + tabW * 2f + 14f), tabH),
-                "点击姓名查看球员", _hintStyle);
-
-        var tableX = px + pad;
-        var tableW = panelW - pad * 2f;
-        var headerY = tabsY + tabH + 9f;
-        const float tableHeaderH = 30f;
-        var footerH = 46f;
-        var footerY = py + panelH - footerH;
-        var scrollTop = headerY + tableHeaderH + 2f;
-        var scrollH = Mathf.Max(1f, footerY - scrollTop - 4f);
-        var viewRect = new Rect(tableX, scrollTop, tableW, scrollH);
-        const float scrollbarW = 14f;
-        var contentW = tableW - scrollbarW;
-
-        var showPosition = panelW >= 470f;
-        var xRank = 3f;
-        var wRank = compact ? 40f : 48f;
-        var xName = xRank + wRank + 5f;
-        var wAge = compact ? 34f : 50f;
-        var wPos = showPosition ? (compact ? 46f : 66f) : 0f;
-        var wCa = compact ? 60f : 84f;
-        var wPa = compact ? 60f : 84f;
-        var wName = Mathf.Max(1f, contentW - xName - wAge - wPos - wCa - wPa - 8f);
-        var xAge = xName + wName + 2f;
-        var xPos = xAge + wAge;
-        var xCa = xPos + wPos;
-        var xPa = xCa + wCa;
-
-        DrawRounded(new Rect(tableX, headerY, tableW, tableHeaderH), RaisedColor);
-        GUI.Label(new Rect(tableX + xRank, headerY, wRank, tableHeaderH), "排名", _headerCenterStyle);
-        GUI.Label(new Rect(tableX + xName, headerY, wName, tableHeaderH), "姓名", _headerStyle);
-        GUI.Label(new Rect(tableX + xAge, headerY, wAge, tableHeaderH), "年龄", _headerCenterStyle);
-        if (showPosition)
-            GUI.Label(new Rect(tableX + xPos, headerY, wPos, tableHeaderH), "位置", _headerCenterStyle);
-        GUI.Label(new Rect(tableX + xCa, headerY, wCa, tableHeaderH),
-            reading is { RealCaAvailable: false } ? "CA 预测" : "CA", _headerCenterStyle);
-        GUI.Label(new Rect(tableX + xPa, headerY, wPa, tableHeaderH),
-            reading is { RealPaAvailable: false } ? "PA 感知" : "PA", _headerCenterStyle);
-
-        string? hoveredPosition = null;
-        if (reading is null || reading.Players.Count == 0)
-        {
-            GUI.Label(new Rect(tableX + 8f, scrollTop + Mathf.Min(24f, scrollH / 4f), tableW - 16f, 26f),
-                "暂无青训数据", _cellCenterStyle);
-            if (scrollH > 60f)
-                GUI.Label(new Rect(tableX + 8f, scrollTop + 50f, tableW - 16f, 24f),
-                    "请载入存档后点击刷新", _cellDimStyle);
-        }
-        else
-        {
-            var ordered = GetRanking(reading);
-            var contentH = Mathf.Max(scrollH, ordered.Count * RowHeight);
-            var maxScroll = Mathf.Max(0f, contentH - scrollH);
-            var e = Event.current;
-            if (e is not null && e.type == EventType.ScrollWheel && viewRect.Contains(e.mousePosition))
-            {
-                _scroll.y = Mathf.Clamp(_scroll.y + e.delta.y * RowHeight, 0f, maxScroll);
-                e.Use();
-            }
-            _scroll.y = Mathf.Clamp(_scroll.y, 0f, maxScroll);
-
-            var barX = viewRect.xMax - 7f;
-            var barRect = new Rect(barX, viewRect.y + 3f, 4f, Mathf.Max(1f, scrollH - 6f));
-            var thumbH = Mathf.Min(barRect.height, Mathf.Max(24f, barRect.height * scrollH / contentH));
-            var thumbRange = Mathf.Max(1f, barRect.height - thumbH);
-            var thumbY = barRect.y + (maxScroll > 0f ? _scroll.y / maxScroll * thumbRange : 0f);
-            if (e is not null)
-            {
-                if (e.type == EventType.MouseDown && e.button == 0 && maxScroll > 0f)
-                {
-                    var thumbHit = new Rect(barX - 4f, thumbY, 12f, thumbH);
-                    if (thumbHit.Contains(e.mousePosition))
-                    {
-                        _scrollDragging = true;
-                        _scrollDragOffset = e.mousePosition.y - thumbY;
-                        e.Use();
-                    }
-                    else if (new Rect(barX - 4f, barRect.y, 12f, barRect.height).Contains(e.mousePosition))
-                    {
-                        _scroll.y = Mathf.Clamp01((e.mousePosition.y - barRect.y - thumbH * 0.5f) / thumbRange) * maxScroll;
-                        e.Use();
-                    }
-                }
-                else if (_scrollDragging && e.type == EventType.MouseDrag)
-                {
-                    _scroll.y = Mathf.Clamp01((e.mousePosition.y - _scrollDragOffset - barRect.y) / thumbRange) * maxScroll;
-                    e.Use();
-                }
-                else if (_scrollDragging && (e.type == EventType.MouseUp || e.type == EventType.MouseLeaveWindow))
-                {
-                    _scrollDragging = false;
-                }
-            }
-            _scroll.y = Mathf.Clamp(_scroll.y, 0f, maxScroll);
-            if (maxScroll > 0f)
-            {
-                DrawRounded(barRect, DividerColor);
-                thumbY = barRect.y + _scroll.y / maxScroll * thumbRange;
-                DrawRounded(new Rect(barX, thumbY, 4f, thumbH), MutedColor);
-            }
-
-            var scrollY = _scroll.y;
-            var hoveredPlayerUid = HandlePlayerNameInput(viewRect, xName, wName, scrollY, ordered);
-            var clipped = false;
-            try
-            {
-                GUI.BeginClip(viewRect);
-                clipped = true;
-                for (var i = 0; i < ordered.Count; i++)
-                {
-                    var rowY = i * RowHeight - scrollY;
-                    if (rowY + RowHeight <= 0f || rowY >= scrollH)
-                        continue;
-                    var r = ordered[i];
-                    var hovered = r.PlayerUid == hoveredPlayerUid;
-                    if (hovered && !showPosition)
-                        hoveredPosition = r.Position;
-                    if (hovered)
-                        DrawRect(new Rect(0f, rowY, contentW, RowHeight), new Color(0.12f, 0.25f, 0.25f, 1f));
-                    else if ((i & 1) == 1)
-                        DrawRect(new Rect(0f, rowY, contentW, RowHeight), SurfaceColor);
-                    DrawRect(new Rect(0f, rowY + RowHeight - 1f, contentW, 1f), new Color(0.15f, 0.22f, 0.27f, 0.65f));
-
-                    var rank = _sortByCa ? r.CaRank : r.PaRank;
-                    var rankText = rank > 0 ? rank.ToString(CultureInfo.InvariantCulture) : "—";
-                    var caValue = r.Ca > 0 ? r.Ca : r.PredictedCa;
-                    var caText = caValue > 0 ? caValue.ToString(CultureInfo.InvariantCulture) : "—";
-                    var paText = r.Pa > 0 ? r.Pa.ToString(CultureInfo.InvariantCulture) : "—";
-                    GUI.Label(new Rect(xRank, rowY, wRank, RowHeight), rankText,
-                        rank is > 0 and <= 3 ? _accentStyle : _cellCenterStyle);
-                    GUI.Label(new Rect(xName, rowY, wName, RowHeight), r.Name,
-                        hovered ? _playerNameHoverStyle : _playerNameStyle);
-                    GUI.Label(new Rect(xAge, rowY, wAge, RowHeight), r.Age.ToString(CultureInfo.InvariantCulture), _cellDimStyle);
-                    if (showPosition)
-                        GUI.Label(new Rect(xPos, rowY, wPos, RowHeight), r.Position, _cellDimStyle);
-                    GUI.Label(new Rect(xCa, rowY, wCa, RowHeight), caText, caValue > 0 ? _valueStyle : _cellDimStyle);
-                    GUI.Label(new Rect(xPa, rowY, wPa, RowHeight), paText, r.Pa > 0 ? _valueStyle : _cellDimStyle);
-                }
-            }
-            finally
-            {
-                if (clipped)
-                    GUI.EndClip();
-            }
-        }
-
-        DrawRect(new Rect(px + pad, footerY, panelW - pad * 2f, 1f), DividerColor);
-        var status = _service?.LastStatus ?? "就绪";
-        var hintW = panelW >= 520f ? 142f : 0f;
-        GUI.Label(new Rect(px + pad, footerY + 3f, panelW - pad * 2f - hintW, 20f), status, _footerStyle);
-        if (hintW > 0f)
-            GUI.Label(new Rect(px + panelW - pad - hintW, footerY + 3f, hintW, 20f), "点击姓名查看详情", _hintStyle);
-        var sourceNote = reading is null ? "非官方插件" :
-            (reading.RealCaAvailable ? "CA 真实值" : "CA 基于可见属性预测") + "  ·  " +
-            (reading.RealPaAvailable ? "PA 真实值" : "PA 为球探感知");
-        if (!showPosition && !string.IsNullOrEmpty(hoveredPosition))
-            sourceNote = $"位置 {hoveredPosition}  ·  点击姓名查看球员";
-        GUI.Label(new Rect(px + pad, footerY + 23f, panelW - pad * 2f, 19f), sourceNote, _mutedStyle);
-
-        var ev = Event.current;
-        if (ev is not null &&
-            (ev.type == EventType.MouseDown || ev.type == EventType.MouseUp ||
-             ev.type == EventType.MouseDrag || ev.type == EventType.ScrollWheel) &&
-            pr.Contains(ev.mousePosition))
-            ev.Use();
     }
 
     private static IReadOnlyList<RankedPlayer> GetRanking(YouthSquadReading reading)

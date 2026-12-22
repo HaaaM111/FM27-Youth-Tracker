@@ -18,6 +18,9 @@ internal sealed class PluginConfig
     public ConfigEntry<bool> DebugProbe { get; }
     public ConfigEntry<bool> UiEnabled { get; }
     public ConfigEntry<string> UiHotkey { get; }
+    public ConfigEntry<string> DevelopmentProfile { get; }
+    public ConfigEntry<bool> AutoProfiles { get; }
+    public ConfigEntry<string> ImportLegacyProfile { get; }
 
     public PluginConfig(ConfigFile cfg)
     {
@@ -32,6 +35,12 @@ internal sealed class PluginConfig
         MinPlayers = cfg.Bind("Guard", "MinPlayers", 1, "Reads below this count are treated as failures and nothing is written.");
         UiEnabled = cfg.Bind("Ui", "Enabled", true, "Show the in-game floating ball and youth panel overlay.");
         UiHotkey = cfg.Bind("Ui", "Hotkey", "F8", "Hotkey that opens/closes the in-game youth panel.");
+        DevelopmentProfile = cfg.Bind("Development", "Profile", "default",
+            "Manual profile used when AutoProfiles is false. Letters, digits, - and _ only.");
+        AutoProfiles = cfg.Bind("Development", "AutoProfiles", true,
+            "Separate careers using observed save-file identifiers. Disable to select a manual profile.");
+        ImportLegacyProfile = cfg.Bind("Development", "ImportLegacyProfile", "",
+            "Optional one-time import of an old profile into the first active automatic career. Clear after import.");
     }
 
     public SnapshotFrequency ParseFrequency() =>

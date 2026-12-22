@@ -12,14 +12,20 @@ internal sealed class SnapshotService
     private static readonly TimeSpan AutoPollInterval = TimeSpan.FromSeconds(2);
 
     private readonly PluginConfig _config;
-    private readonly GameBridge _bridge;
-    private readonly string _outputDir;
+    private GameBridge _bridge;
+    private string _outputDir;
+    private readonly CareerSession _careers;
+    private DevelopmentTracker? _development;
+    private int _careerGeneration;
+    private float _nextCareerCheck;
+    private bool _wasAtMenu;
     private readonly KeyboardShortcut _manualKey;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private TimeSpan _nextAutoPoll;
     private bool _dateFailureLogged;
     private bool _readFailureLogged;
     private bool _f9WasDown;
+    private TimeSpan _nextAutoHistoryAttempt;
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
@@ -27,6 +33,18 @@ internal sealed class SnapshotService
     public YouthSquadReading? CurrentReading { get; private set; }
     public string? LastStatus { get; private set; }
     public string? LastSnapshotId { get; private set; }
+    public DevelopmentTracker Development => _development ?? throw new InvalidOperationException("档案尚未就绪");
+    public bool ProfileReady => _careers.Ready && _development is not null;
+    public int ProfileGeneration => _careerGeneration;
+    public string ProfileLabel
+    {
+        get
+        {
+            var location = _careers.Location;
+            if (location?.Id is not { } id) return location?.Label ?? _careers.Error ?? "等待档案";
+            return location.Label.Replace(id, id[..8]) + (_careers.Error is null ? "" : " · 索引不可用");
+        }
+    }
 
     public SnapshotService(PluginConfig config, GameBridge bridge)
     {
@@ -34,11 +52,15 @@ internal sealed class SnapshotService
         _bridge = bridge;
         _outputDir = config.ResolveOutputDir();
         _manualKey = config.ParseManualKey();
-        LastSnapshotId = SnapshotStore.LastSnapshot(_outputDir)?.SnapshotId;
+        _careers = new CareerSession(_outputDir, config.AutoProfiles.Value, config.DevelopmentProfile.Value,
+            config.ImportLegacyProfile.Value);
     }
 
     public void OnUpdate()
     {
+        UpdateCareer();
+        if (!ProfileReady)
+            return;
         if (_manualKey.MainKey != KeyCode.None &&
             (_manualKey.IsDown() || IsInputSystemHotkeyDown() || IsWin32F9Pressed()))
         {
@@ -51,6 +73,47 @@ internal sealed class SnapshotService
         _nextAutoPoll = _clock.Elapsed + AutoPollInterval;
         AutoTick();
     }
+
+    private void UpdateCareer()
+    {
+        var now = Time.realtimeSinceStartup;
+        if (now < _nextCareerCheck) return;
+        _nextCareerCheck = now + 0.25f;
+        var active = GameWorldState.IsActive();
+        var atMenu = !active && GameWorldState.IsAtMenu();
+        if (atMenu && !_wasAtMenu)
+        {
+            _bridge = new GameBridge();
+            CurrentReading = null;
+        }
+        _wasAtMenu = atMenu;
+        var date = active ? ReadGameDate() : null;
+        _careers.Update(active, atMenu, date, now);
+        if (!_careers.Ready || _careers.Location is not { } location || _careerGeneration == _careers.Generation)
+            return;
+        _careerGeneration = _careers.Generation;
+        _outputDir = location.OutputDir;
+        _bridge = new GameBridge();
+        _development = new DevelopmentTracker(_outputDir, location.DevelopmentProfile);
+        CurrentReading = null;
+        LastSnapshotId = null;
+        LastStatus = "档案已载入";
+        _nextAutoPoll = _nextAutoHistoryAttempt = TimeSpan.Zero;
+    }
+
+    public void QueueCareerLoad(string? file)
+    {
+        _careers.QueueLoad(file);
+        if (_config.AutoProfiles.Value)
+        {
+            CurrentReading = null;
+            _bridge = new GameBridge();
+            _nextCareerCheck = 0;
+        }
+    }
+
+    public void QueueNewCareer() => QueueCareerLoad(null);
+    public void CareerSaved(string? file) => _careers.Saved(file);
 
     private bool IsInputSystemHotkeyDown()
     {
@@ -92,6 +155,11 @@ internal sealed class SnapshotService
     /// <summary>Takes a manual snapshot (F9 / overlay button) and updates the display cache.</summary>
     public bool TakeManualSnapshot()
     {
+        if (!ProfileReady || !GameWorldState.IsActive())
+        {
+            LastStatus = "游戏尚未进入存档，未写快照";
+            return false;
+        }
         var reading = Read();
         if (reading is null)
         {
@@ -99,13 +167,13 @@ internal sealed class SnapshotService
             return false;
         }
         CurrentReading = reading;
-        Apply(reading, SnapshotPolicy.TriggerManual);
-        return true;
+        return Apply(reading, SnapshotPolicy.TriggerManual);
     }
 
     /// <summary>Read-only refresh used by the in-game overlay (does not write CSV files).</summary>
     public bool RefreshForDisplay()
     {
+        if (!ProfileReady) return false;
         var reading = Read();
         if (reading is null)
         {
@@ -117,10 +185,27 @@ internal sealed class SnapshotService
         return true;
     }
 
-    public bool HasGameDate() => ReadGameDate() is not null;
+    public bool DisplayDateIsStale()
+    {
+        if (!ProfileReady) return false;
+        var date = ReadGameDate();
+        return date.HasValue && (CurrentReading is null || CurrentReading.GameDate != date.Value);
+    }
+
+    public void ToggleFavorite(PlayerRecord player)
+    {
+        if (!ProfileReady) return;
+        if (!Development.ToggleFavorite(player))
+        {
+            LastStatus = Development.FavoritesError ?? "收藏操作失败";
+            return;
+        }
+        LastStatus = Development.IsFavorite(player.Uid) ? $"已收藏 {player.Name}" : $"已取消收藏 {player.Name}";
+    }
 
     public bool OpenPlayer(long uid)
     {
+        if (!ProfileReady) return false;
         // Resolve against the currently loaded save before using a game reference.
         var reading = Read();
         if (reading is null)
@@ -142,14 +227,16 @@ internal sealed class SnapshotService
 
     public void AutoTick()
     {
-        if (!_config.AutoEnabled.Value)
+        if (!ProfileReady || !_config.AutoEnabled.Value || _clock.Elapsed < _nextAutoHistoryAttempt || !GameWorldState.IsActive())
             return;
         var gameDate = ReadGameDate();
         if (gameDate is null)
             return;
 
         var today = SnapshotPolicy.FormatSnapshotDate(gameDate.Value);
-        var last = SnapshotStore.LastSnapshot(_outputDir);
+        var last = Development.HistoryReadable
+            ? Development.LastSnapshotAtOrBefore(gameDate.Value)
+            : SnapshotStore.LastSnapshot(_outputDir);
         LastSnapshotId = last?.SnapshotId;
         if (last is not null && last.SnapshotId == today)
             return;
@@ -211,14 +298,14 @@ internal sealed class SnapshotService
         }
     }
 
-    private void Apply(YouthSquadReading reading, string trigger)
+    private bool Apply(YouthSquadReading reading, string trigger)
     {
         var minPlayers = Math.Max(1, _config.MinPlayers.Value);
         if (reading.Players.Count < minPlayers)
         {
             LastStatus = $"读取到 {reading.Players.Count} 名球员，低于防呆阈值，未写快照";
             PluginLog.Warn($"读取到 {reading.Players.Count} 名球员，低于 Guard.MinPlayers={minPlayers}，视为失败，不写任何文件。");
-            return;
+            return false;
         }
 
         var info = new SnapshotInfo
@@ -233,15 +320,27 @@ internal sealed class SnapshotService
             var result = SnapshotStore.Apply(_outputDir, info, reading.Players);
             LastSnapshotId = info.SnapshotId;
             LastStatus = $"快照已保存 {info.SnapshotId}：{result.WrittenRows} 人，排名已更新";
+            if (!Development.Record(reading.GameDate, reading.Players))
+            {
+                LastStatus += "，成长历史未保存";
+                _nextAutoHistoryAttempt = _clock.Elapsed + TimeSpan.FromSeconds(30);
+            }
+            else
+            {
+                _nextAutoHistoryAttempt = TimeSpan.Zero;
+            }
             PluginLog.Info(
                 $"快照已写入: id={info.SnapshotId} season={info.Season} trigger={trigger} " +
                 $"written={result.WrittenRows} total={result.TotalSnapshotRows} rank={result.RankingRows} active={result.RosterActive} " +
                 $"departed={result.RosterDeparted} added={result.RosterAdded} removed={result.RosterRemoved} dir={_outputDir}");
+            return true;
         }
         catch (Exception ex)
         {
             LastStatus = "写入快照失败，详见 plugin.log";
             PluginLog.Error("写入快照失败", ex);
+            _nextAutoHistoryAttempt = _clock.Elapsed + TimeSpan.FromSeconds(30);
+            return false;
         }
     }
 }

@@ -486,6 +486,8 @@ public sealed class GameBridge
             Ca = ca,
             Pa = pa,
             PredictedCa = predictedCa,
+            PaIsReal = realPa is > 0,
+            Attributes = attributes,
         };
     }
 

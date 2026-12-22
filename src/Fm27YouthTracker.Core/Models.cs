@@ -16,6 +16,8 @@ public sealed record PlayerRecord
     public int Ca { get; init; }
     public int Pa { get; init; }
     public int PredictedCa { get; init; }
+    public bool PaIsReal { get; init; }
+    public IReadOnlyDictionary<string, int> Attributes { get; init; } = new Dictionary<string, int>();
 }
 
 public sealed record SnapshotInfo

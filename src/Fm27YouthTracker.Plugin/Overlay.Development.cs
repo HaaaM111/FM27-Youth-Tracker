@@ -1,0 +1,433 @@
+using System.Globalization;
+using Fm27YouthTracker.Core;
+using UnityEngine;
+
+namespace Fm27YouthTracker.Plugin;
+
+internal static partial class Overlay
+{
+    private enum PanelView { Ranking, Growth, Favorites, Overview, History, Compare }
+    private enum HistoryMetric { Ca, Pa, Attributes }
+    private enum RowAction { Open, Favorite, History, Compare }
+    private readonly record struct RowTarget(long Uid, RowAction Action);
+    private sealed record PanelRow(PlayerRecord Player, int Rank, string First, string Second, bool Active, int Delta = 0);
+    private readonly record struct PlotSample(DateOnly Date, int Value, AbilityKind Kind);
+
+    private static PanelView _view = PanelView.Ranking;
+    private static PanelView _returnView = PanelView.Ranking;
+    private static GrowthPeriod _growthPeriod = GrowthPeriod.Month;
+    private static HistoryMetric _historyMetric;
+    private static int _historyMonths = 12;
+    private static long _detailUid;
+    private static string _detailName = "";
+    private static RowTarget? _pressedRow;
+    private static object? _rowsReading;
+    private static int _rowsRevision = -1;
+    private static PanelView _rowsView;
+    private static GrowthPeriod _rowsPeriod;
+    private static bool _rowsSort;
+    private static bool _rowsWide;
+    private static IReadOnlyList<PanelRow> _rows = Array.Empty<PanelRow>();
+    private static PlayerSearch _rowsFilter = new();
+    private static int _totalRows;
+    private static string? _hoveredPosition;
+    private static int _pointsRevision = -1;
+    private static long _pointsUid;
+    private static DateOnly _pointsThrough;
+    private static int _pointsMonths;
+    private static IReadOnlyList<DevelopmentPoint> _points = Array.Empty<DevelopmentPoint>();
+    private static readonly Color EstimateColor = new(0.47f, 0.71f, 0.96f, 1f);
+    private static readonly Color NegativeColor = new(0.96f, 0.60f, 0.54f, 1f);
+
+    private static void OpenHistory(PlayerRecord player)
+    {
+        if (_view != PanelView.History)
+            _returnView = _view;
+        _detailUid = player.Uid;
+        _detailName = player.Name;
+        _historyMetric = HistoryMetric.Ca;
+        _historyMonths = 12;
+        _selectedAttribute = null;
+        _pressedAttribute = null;
+        _view = PanelView.History;
+        _scroll = default;
+        _pressedRow = null;
+    }
+
+    private static void DrawPanel()
+    {
+        _hoveredPosition = null;
+        UpdateToolGeneration();
+        ReleaseSearchOnOutsideClick();
+        var panel = PanelRect();
+        var compact = panel.width < CompactWidth;
+        var dense = panel.height < 420f;
+        var pad = panel.width < 420f ? 10f : 18f;
+        var headerH = compact ? (dense ? 92f : 110f) : (dense ? 62f : 76f);
+        DrawRounded(new Rect(panel.x - 3f, panel.y + 5f, panel.width + 6f, panel.height + 2f), new Color(0f, 0f, 0f, 0.14f));
+        DrawRounded(new Rect(panel.x - 1f, panel.y + 3f, panel.width + 2f, panel.height), new Color(0f, 0f, 0f, 0.20f));
+        DrawRounded(panel, PanelColor);
+
+        var reading = _service?.CurrentReading;
+        var titleY = panel.y + (dense ? 7f : 12f);
+        GUI.Label(new Rect(panel.x + pad, titleY, compact ? panel.width - pad * 2f : panel.width - 240f, 30f),
+            "青训成长追踪器", _titleStyle);
+        var info = reading is null ? "载入青训数据后可查看排名" : compact
+            ? $"{_service?.ProfileLabel}  ·  {reading.GameDate:yyyy-MM-dd}  ·  {reading.Players.Count} 名球员"
+            : string.Format(CultureInfo.InvariantCulture, "{0:yyyy-MM-dd}  ·  {1} 赛季  ·  {2} 名球员  ·  {3}",
+                reading.GameDate, reading.Season, reading.Players.Count, _service?.ProfileLabel);
+        GUI.Label(new Rect(panel.x + pad, titleY + 32f, panel.width - pad * 2f, 20f), info, _infoStyle);
+
+        var buttonY = compact ? panel.y + (dense ? 55f : 70f) : panel.y + (dense ? 15f : 22f);
+        var right = panel.xMax - pad;
+        var close = new Rect(right - 50f, buttonY, 50f, 30f);
+        var save = new Rect(close.x - 88f, buttonY, 82f, 30f);
+        var refresh = new Rect(save.x - 60f, buttonY, 54f, 30f);
+        Clickable("close", close, "关闭", _buttonStyle, () =>
+        {
+            _open = false;
+            _pressedRow = null;
+            ReleaseSearch();
+        }, _buttonHoverStyle);
+        Clickable("snapshot", save, "保存快照", _buttonAccentStyle, () =>
+        {
+            _pendingSnapshot = true;
+            _pendingRefresh = false;
+        }, _buttonAccentHoverStyle);
+        Clickable("refresh", refresh, "刷新", _buttonStyle, () =>
+        {
+            _pendingRefresh = true;
+            _pendingSnapshot = false;
+        }, _buttonHoverStyle);
+
+        var dividerY = panel.y + headerH;
+        DrawRect(new Rect(panel.x + pad, dividerY, panel.width - pad * 2f, 1f), DividerColor);
+        DrawRect(new Rect(panel.x + pad, dividerY, 42f, 2f), AccentColor);
+        var bodyX = panel.x + pad;
+        var bodyW = panel.width - pad * 2f;
+        var navY = dividerY + 10f;
+        var footerY = panel.yMax - 46f;
+
+        if (_view == PanelView.History)
+            DrawHistory(bodyX, navY, bodyW, footerY, reading);
+        else if (_view == PanelView.Compare)
+            DrawComparison(bodyX, navY, bodyW, footerY, reading);
+        else
+        {
+            var tabW = Mathf.Min(84f, (bodyW - 24f) / 5f);
+            DrawViewTab("pa", bodyX, navY, tabW, "PA 潜力", _view == PanelView.Ranking && !_sortByCa,
+                () => { _view = PanelView.Ranking; _sortByCa = false; });
+            DrawViewTab("ca", bodyX + tabW + 6f, navY, tabW, "CA 能力", _view == PanelView.Ranking && _sortByCa,
+                () => { _view = PanelView.Ranking; _sortByCa = true; });
+            DrawViewTab("growth", bodyX + (tabW + 6f) * 2f, navY, tabW, "成长榜", _view == PanelView.Growth,
+                () => _view = PanelView.Growth);
+            DrawViewTab("favorites", bodyX + (tabW + 6f) * 3f, navY, tabW, "收藏", _view == PanelView.Favorites,
+                () => _view = PanelView.Favorites);
+            DrawViewTab("overview", bodyX + (tabW + 6f) * 4f, navY, tabW, "总览", _view == PanelView.Overview,
+                () => _view = PanelView.Overview);
+
+            var tableY = navY + 39f;
+            if (_view == PanelView.Overview)
+            {
+                DrawOverview(bodyX, tableY, bodyW, footerY, reading);
+            }
+            else
+            {
+                tableY = DrawSearchToolbar(bodyX, tableY, bodyW);
+                if (_view == PanelView.Growth)
+                {
+                    DrawViewTab("month", bodyX, tableY, 58f, "本月", _growthPeriod == GrowthPeriod.Month,
+                        () => _growthPeriod = GrowthPeriod.Month);
+                    DrawViewTab("season", bodyX + 64f, tableY, 72f, "本赛季", _growthPeriod == GrowthPeriod.Season,
+                        () => _growthPeriod = GrowthPeriod.Season);
+                    var growth = reading is null ? null : _service?.Development.Growth(reading.GameDate, reading.Players, _growthPeriod);
+                    var range = growth?.BaselineDate is { } start
+                        ? $"{start:yyyy-MM-dd} 至 {growth.CurrentDate:yyyy-MM-dd}" : "等待历史快照";
+                    GUI.Label(new Rect(bodyX + 144f, tableY, bodyW - 144f, 30f), range, _hintStyle);
+                    tableY += 38f;
+                }
+                DrawDevelopmentList(bodyX, tableY, bodyW, footerY, reading);
+            }
+        }
+
+        DrawRect(new Rect(bodyX, footerY, bodyW, 1f), DividerColor);
+        var development = _service?.Development;
+        var status = _view == PanelView.Favorites ? development?.FavoritesError :
+            _view is PanelView.Growth or PanelView.History ? development?.HistoryError : null;
+        status ??= _service?.LastStatus ?? "就绪";
+        if (_noticeUntil > Time.realtimeSinceStartup && _notice is not null)
+            status = _notice;
+        GUI.Label(new Rect(bodyX, footerY + 3f, bodyW, 20f), status, _footerStyle);
+        var note = _view switch
+        {
+            PanelView.Growth => "同源 CA 或预测 CA 比较 · ~ 表示预测 · 缺少基线者不参与",
+            PanelView.Favorites => "收藏保存在本地，名单外球员仍可查看历史",
+            PanelView.Overview => "点击位置可跳转筛选 · 点击潜力余量榜姓名可进入球员页面",
+            PanelView.History => "历史来自已保存的快照",
+            PanelView.Compare => "属性仅比较可见值 · 点击表头姓名可进入球员页面 · ~ 表示预测或感知",
+            _ => "~ 表示预测 CA 或感知 PA · 点击姓名进入球员页面",
+        };
+        if (!string.IsNullOrEmpty(_hoveredPosition))
+            note = "位置 " + _hoveredPosition + "  ·  " + note;
+        GUI.Label(new Rect(bodyX, footerY + 23f, bodyW, 19f), note, _mutedStyle);
+
+        var e = Event.current;
+        if (e is not null && (e.type == EventType.MouseDown || e.type == EventType.MouseUp ||
+            e.type == EventType.MouseDrag || e.type == EventType.ScrollWheel) && panel.Contains(e.mousePosition))
+            e.Use();
+    }
+
+    private static void DrawViewTab(string id, float x, float y, float width, string label, bool selected, Action action)
+    {
+        Clickable(id, new Rect(x, y, width, 30f), label, selected ? _tabActiveStyle : _tabStyle,
+            () => { _scroll = default; _pressedRow = null; action(); }, selected ? null : _buttonHoverStyle);
+    }
+
+    private static string CaText(PlayerRecord p) => p.Ca > 0 ? p.Ca.ToString(CultureInfo.InvariantCulture) :
+        p.PredictedCa > 0 ? "~" + p.PredictedCa.ToString(CultureInfo.InvariantCulture) : "—";
+    private static string PaText(PlayerRecord p) => p.Pa > 0
+        ? (p.PaIsReal ? "" : "~") + p.Pa.ToString(CultureInfo.InvariantCulture) : "—";
+
+    private static IReadOnlyList<PanelRow> GetPanelRows(YouthSquadReading? reading, bool wide)
+    {
+        var development = _service?.Development;
+        if (_rowsRevision == (development?.Revision ?? 0) && ReferenceEquals(_rowsReading, reading) &&
+            _rowsView == _view && _rowsPeriod == _growthPeriod && _rowsSort == _sortByCa && _rowsWide == wide &&
+            _rowsFilter == _search)
+            return _rows;
+        _rowsReading = reading;
+        _rowsRevision = development?.Revision ?? 0;
+        _rowsView = _view;
+        _rowsPeriod = _growthPeriod;
+        _rowsSort = _sortByCa;
+        _rowsWide = wide;
+        _rowsFilter = _search;
+        var players = reading?.Players ?? Array.Empty<PlayerRecord>();
+        if (_view == PanelView.Growth && reading is not null && development is not null)
+        {
+            _rows = development.Growth(reading.GameDate, players, _growthPeriod).Rows.Select((r, i) =>
+                new PanelRow(r.Player, i + 1, (!wide && r.Kind == AbilityKind.Predicted ? "~" : "") +
+                    (r.Delta > 0 ? "+" : "") + r.Delta.ToString(CultureInfo.InvariantCulture),
+                    r.Kind == AbilityKind.Real ? "真实 CA" : "预测 CA", true, r.Delta)).ToList();
+        }
+        else if (_view == PanelView.Favorites && development is not null)
+        {
+            _rows = development.Favorites(players, reading?.GameDate).Select((f, i) => new PanelRow(f.Player, i + 1,
+                wide ? CaText(f.Player) : PaText(f.Player), PaText(f.Player), f.InCurrentSquad)).ToList();
+        }
+        else if (_view == PanelView.Ranking && reading is not null)
+        {
+            var byId = players.ToDictionary(p => p.Uid);
+            _rows = GetRanking(reading).Select(r =>
+            {
+                var p = byId[r.PlayerUid];
+                return new PanelRow(p, _sortByCa ? r.CaRank : r.PaRank,
+                    wide || _sortByCa ? CaText(p) : PaText(p), PaText(p), true);
+            }).ToList();
+        }
+        else
+            _rows = Array.Empty<PanelRow>();
+        _totalRows = _rows.Count;
+        _rows = _rows.Where(row => _search.Matches(row.Player)).ToList();
+        return _rows;
+    }
+
+    private static void DrawDevelopmentList(float x, float y, float width, float footerY, YouthSquadReading? reading)
+    {
+        const float headerH = 30f;
+        var compact = width < 590f;
+        var wide = width >= 390f;
+        var showAge = width >= 590f && _view != PanelView.Growth;
+        var showPosition = width >= 730f && _view != PanelView.Growth;
+        var showRank = width >= 450f;
+        var contentW = width - 14f;
+        var actionW = width < 450f ? 38f : 46f;
+        var historyX = contentW - actionW - 2f;
+        var favoriteX = historyX - actionW - 4f;
+        var compareX = favoriteX - actionW - 4f;
+        var secondW = compact ? 62f : 76f;
+        var firstW = compact ? 58f : 76f;
+        var secondX = compareX - 4f - secondW;
+        var firstX = (wide ? secondX : compareX) - 4f - firstW;
+        const float rankX = 2f;
+        var rankW = compact ? 36f : 44f;
+        var nameX = showRank ? rankX + rankW + 4f : 2f;
+        var ageW = showAge ? 42f : 0f;
+        var posW = showPosition ? 58f : 0f;
+        var nameW = Mathf.Max(1f, firstX - nameX - ageW - posW - 4f);
+        var ageX = nameX + nameW;
+        var posX = ageX + ageW;
+        var rows = GetPanelRows(reading, wide);
+
+        DrawRounded(new Rect(x, y, width, headerH), RaisedColor);
+        if (showRank)
+            GUI.Label(new Rect(x + rankX, y, rankW, headerH), _view == PanelView.Favorites ? "序号" : "排名", _headerCenterStyle);
+        GUI.Label(new Rect(x + nameX, y, nameW, headerH), "姓名", _headerStyle);
+        if (showAge) GUI.Label(new Rect(x + ageX, y, ageW, headerH), "年龄", _headerCenterStyle);
+        if (showPosition) GUI.Label(new Rect(x + posX, y, posW, headerH), "位置", _headerCenterStyle);
+        var firstLabel = _view == PanelView.Growth ? "增长" : wide || _sortByCa && _view == PanelView.Ranking ? "CA" : "PA";
+        GUI.Label(new Rect(x + firstX, y, firstW, headerH), firstLabel, _headerCenterStyle);
+        if (wide)
+            GUI.Label(new Rect(x + secondX, y, secondW, headerH), _view == PanelView.Growth ? "来源" : "PA", _headerCenterStyle);
+        GUI.Label(new Rect(x + compareX, y, actionW * 3f + 8f, headerH), "操作", _headerCenterStyle);
+
+        var list = new Rect(x, y + headerH + 2f, width, Mathf.Max(1f, footerY - y - headerH - 6f));
+        if (rows.Count == 0)
+        {
+            var message = _view switch
+            {
+                PanelView.Favorites => "暂无收藏，点击球员旁的「收藏」即可添加",
+                _ when _search != new PlayerSearch() => "没有符合筛选条件的球员，请调整条件",
+                PanelView.Growth => "暂无可比较的成长数据，请先保存至少两期快照",
+                _ => "暂无青训数据，请载入存档后刷新",
+            };
+            GUI.Label(new Rect(list.x + 6f, list.y + Mathf.Min(20f, list.height / 4f), list.width - 12f, 28f),
+                message, _cellCenterStyle);
+            return;
+        }
+
+        var maxScroll = Mathf.Max(0f, rows.Count * RowHeight - list.height);
+        var e = Event.current;
+        if (e is not null && e.type == EventType.ScrollWheel && list.Contains(e.mousePosition))
+        {
+            _scroll.y = Mathf.Clamp(_scroll.y + e.delta.y * RowHeight, 0f, maxScroll);
+            e.Use();
+        }
+        _scroll.y = Mathf.Clamp(_scroll.y, 0f, maxScroll);
+        DrawListScrollbar(list, maxScroll);
+        var hover = HandleDevelopmentRows(list, rows, nameX, nameW, compareX, favoriteX, historyX, actionW, contentW);
+        GUI.BeginClip(list);
+        try
+        {
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var rowY = i * RowHeight - _scroll.y;
+                if (rowY + RowHeight <= 0f || rowY >= list.height) continue;
+                var row = rows[i];
+                var hovered = hover?.Uid == row.Player.Uid;
+                if (hovered && !showPosition && _view != PanelView.Growth)
+                    _hoveredPosition = row.Player.Position;
+                if (hovered) DrawRect(new Rect(0f, rowY, contentW, RowHeight), new Color(0.12f, 0.25f, 0.25f, 1f));
+                else if ((i & 1) == 1) DrawRect(new Rect(0f, rowY, contentW, RowHeight), SurfaceColor);
+                DrawRect(new Rect(0f, rowY + RowHeight - 1f, contentW, 1f), DividerColor);
+                var rank = row.Rank > 0 ? row.Rank.ToString(CultureInfo.InvariantCulture) : "—";
+                if (showRank)
+                    GUI.Label(new Rect(rankX, rowY, rankW, RowHeight), rank, row.Rank is > 0 and <= 3 ? _accentStyle : _cellCenterStyle);
+                GUI.Label(new Rect(nameX, rowY, nameW, RowHeight), row.Active ? row.Player.Name : row.Player.Name + " · 名单外",
+                    !row.Active ? _mutedStyle : hover is { Action: RowAction.Open } && hovered ? _playerNameHoverStyle : _playerNameStyle);
+                if (showAge)
+                    GUI.Label(new Rect(ageX, rowY, ageW, RowHeight), row.Player.Age > 0 ? row.Player.Age.ToString(CultureInfo.InvariantCulture) : "—", _cellDimStyle);
+                if (showPosition)
+                    GUI.Label(new Rect(posX, rowY, posW, RowHeight), row.Player.Position, _cellDimStyle);
+                GUI.Label(new Rect(firstX, rowY, firstW, RowHeight), row.First,
+                    _view == PanelView.Growth && row.Delta > 0 ? _accentStyle : _valueStyle);
+                if (wide)
+                    GUI.Label(new Rect(secondX, rowY, secondW, RowHeight), row.Second, _cellDimStyle);
+                var favorite = _service?.Development.IsFavorite(row.Player.Uid) == true;
+                var selected = _compareIds.Contains(row.Player.Uid);
+                DrawRowButton(new Rect(compareX, rowY + 3f, actionW, 28f), selected ? "已选" : "对比", selected,
+                    hovered && hover?.Action == RowAction.Compare, row.Active);
+                DrawRowButton(new Rect(favoriteX, rowY + 3f, actionW, 28f),
+                    favorite ? (hovered && hover?.Action == RowAction.Favorite ? "取消" : "已藏") : "收藏", favorite,
+                    hovered && hover?.Action == RowAction.Favorite);
+                DrawRowButton(new Rect(historyX, rowY + 3f, actionW, 28f), "走势", false,
+                    hovered && hover?.Action == RowAction.History);
+            }
+        }
+        finally { GUI.EndClip(); }
+    }
+
+    private static void DrawRowButton(Rect rect, string label, bool selected, bool hover, bool enabled = true)
+    {
+        if (Event.current is not null && Event.current.type != EventType.Repaint) return;
+        GUI.backgroundColor = Color.white;
+        GUI.Box(rect, label, !enabled ? _rowDisabledStyle : hover ? _rowHoverStyle : selected ? _rowSelectedStyle : _rowStyle);
+    }
+
+    private static RowTarget? HandleDevelopmentRows(Rect list, IReadOnlyList<PanelRow> rows,
+        float nameX, float nameW, float compareX, float favoriteX, float historyX, float actionW, float contentW)
+    {
+        var e = Event.current;
+        if (e is null) return null;
+        RowTarget? target = null;
+        PanelRow? row = null;
+        if (list.Contains(e.mousePosition))
+        {
+            var localX = e.mousePosition.x - list.x;
+            var index = Mathf.FloorToInt((e.mousePosition.y - list.y + _scroll.y) / RowHeight);
+            if (index >= 0 && index < rows.Count && localX < contentW)
+            {
+                row = rows[index];
+                if (localX >= nameX && localX < nameX + nameW && row.Active)
+                    target = new RowTarget(row.Player.Uid, RowAction.Open);
+                else if (localX >= compareX && localX < compareX + actionW && row.Active)
+                    target = new RowTarget(row.Player.Uid, RowAction.Compare);
+                else if (localX >= favoriteX && localX < favoriteX + actionW)
+                    target = new RowTarget(row.Player.Uid, RowAction.Favorite);
+                else if (localX >= historyX && localX < historyX + actionW)
+                    target = new RowTarget(row.Player.Uid, RowAction.History);
+                else
+                    return HandleRowRelease(e, null, null);
+            }
+        }
+        return HandleRowRelease(e, target, row);
+    }
+
+    private static RowTarget? HandleRowRelease(Event e, RowTarget? target, PanelRow? row)
+    {
+        if (e.type == EventType.MouseDown && e.button == 0)
+        {
+            _pressedRow = target;
+            if (target.HasValue) e.Use();
+        }
+        else if (e.type == EventType.MouseUp && e.button == 0)
+        {
+            if (_pressedRow.HasValue)
+            {
+                if (_pressedRow == target && row is not null && target is { } hit)
+                {
+                    if (hit.Action == RowAction.Open) _pendingPlayerUid = hit.Uid;
+                    else if (hit.Action == RowAction.Favorite) _pendingFavorite = row.Player;
+                    else if (hit.Action == RowAction.Compare) ToggleComparison(hit.Uid);
+                    else _pendingHistory = row.Player;
+                }
+                e.Use();
+            }
+            _pressedRow = null;
+        }
+        else if (e.type == EventType.MouseLeaveWindow) _pressedRow = null;
+        return target;
+    }
+
+    private static void DrawListScrollbar(Rect list, float maxScroll)
+    {
+        var x = list.xMax - 7f;
+        var track = new Rect(x, list.y + 3f, 4f, Mathf.Max(1f, list.height - 6f));
+        if (maxScroll <= 0f) { _scrollDragging = false; return; }
+        var thumbH = Mathf.Min(track.height, Mathf.Max(24f, track.height * list.height / (list.height + maxScroll)));
+        var travel = Mathf.Max(1f, track.height - thumbH);
+        var thumbY = track.y + _scroll.y / maxScroll * travel;
+        var e = Event.current;
+        if (e is not null)
+        {
+            if (e.type == EventType.MouseDown && e.button == 0 &&
+                new Rect(x - 4f, track.y, 12f, track.height).Contains(e.mousePosition))
+            {
+                _scrollDragging = true;
+                _scrollDragOffset = new Rect(x - 4f, thumbY, 12f, thumbH).Contains(e.mousePosition)
+                    ? e.mousePosition.y - thumbY : thumbH * 0.5f;
+                _scroll.y = Mathf.Clamp01((e.mousePosition.y - _scrollDragOffset - track.y) / travel) * maxScroll;
+                e.Use();
+            }
+            else if (_scrollDragging && e.type == EventType.MouseDrag)
+            {
+                _scroll.y = Mathf.Clamp01((e.mousePosition.y - _scrollDragOffset - track.y) / travel) * maxScroll;
+                e.Use();
+            }
+            else if (_scrollDragging && e.type is EventType.MouseUp or EventType.MouseLeaveWindow)
+                _scrollDragging = false;
+        }
+        DrawRounded(track, DividerColor);
+        DrawRounded(new Rect(x, track.y + _scroll.y / maxScroll * travel, 4f, thumbH), MutedColor);
+    }
+}

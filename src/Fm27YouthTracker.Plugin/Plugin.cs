@@ -8,7 +8,7 @@ public sealed class Plugin : BasePlugin
 {
     public const string Guid = "com.fm27plugins.youthtracker";
     public const string Name = "FM27 Youth Tracker";
-    public const string Version = "0.2.0";
+    public const string Version = "0.3.0";
 
     public override void Load()
     {
@@ -27,6 +27,7 @@ public sealed class Plugin : BasePlugin
         if (probeEnabled)
             Probe.Configure(outputDir);
         var service = new SnapshotService(config, new GameBridge());
+        CareerHooks.Install(service.QueueCareerLoad, service.QueueNewCareer, service.CareerSaved);
         var uiEnabled = config.UiEnabled.Value;
         Action frameTick = () =>
         {
