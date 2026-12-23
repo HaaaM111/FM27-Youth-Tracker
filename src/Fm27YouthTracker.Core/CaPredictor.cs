@@ -72,7 +72,7 @@ public static class CaPredictor
         ["Dribbling"] = 6, ["Technique"] = 6, ["Anticipation"] = 6, ["Agility"] = 6,
     };
 
-    private static Dictionary<string, int>? TableFor(string? position) => position?.Trim().ToUpperInvariant() switch
+    private static Dictionary<string, int>? TableFor(string? position) => FirstPosition(position) switch
     {
         "GK" => GkWeights,
         "DC" or "SW" => DcWeights,
@@ -84,6 +84,13 @@ public static class CaPredictor
         "ST" => StWeights,
         _ => null,
     };
+
+    private static string FirstPosition(string? position)
+    {
+        var text = position?.Trim().ToUpperInvariant() ?? "";
+        var split = text.IndexOfAny(new[] { '/', ',', ';', '|', '+', ' ' });
+        return split > 0 ? text[..split] : text;
+    }
 
     /// <summary>Attribute keys (without the "Attribute" binding prefix) needed for a position.</summary>
     public static IReadOnlyList<string> GetRequiredAttributes(string position)

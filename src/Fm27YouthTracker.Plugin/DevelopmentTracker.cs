@@ -15,6 +15,7 @@ internal sealed class DevelopmentTracker
     private object? _growthPlayers;
     private DateOnly _growthDate;
     private GrowthPeriod _growthPeriod;
+    private bool _growthPreferPredicted;
     private GrowthResult? _growth;
     private object? _favoritePlayers;
     private DateOnly? _favoriteThrough;
@@ -118,14 +119,16 @@ internal sealed class DevelopmentTracker
         }
     }
 
-    public GrowthResult Growth(DateOnly date, IReadOnlyList<PlayerRecord> players, GrowthPeriod period)
+    public GrowthResult Growth(DateOnly date, IReadOnlyList<PlayerRecord> players, GrowthPeriod period, bool preferPredicted = false)
     {
-        if (_growth is null || !ReferenceEquals(_growthPlayers, players) || _growthDate != date || _growthPeriod != period)
+        if (_growth is null || !ReferenceEquals(_growthPlayers, players) || _growthDate != date ||
+            _growthPeriod != period || _growthPreferPredicted != preferPredicted)
         {
             _growthPlayers = players;
             _growthDate = date;
             _growthPeriod = period;
-            _growth = DevelopmentHistory.Compare(_frames, date, players, period);
+            _growthPreferPredicted = preferPredicted;
+            _growth = DevelopmentHistory.Compare(_frames, date, players, period, preferPredicted);
         }
         return _growth;
     }
@@ -158,8 +161,8 @@ internal sealed class DevelopmentTracker
     public IReadOnlyList<DevelopmentPoint> Points(long uid, DateOnly through, int months) =>
         DevelopmentHistory.PlayerPoints(_frames, uid, through, months);
 
-    public GrowthRow? CompareWindow(PlayerRecord player, DateOnly date, int months) =>
-        DevelopmentHistory.CompareWindow(_frames, player, date, months);
+    public GrowthRow? CompareWindow(PlayerRecord player, DateOnly date, int months, bool preferPredicted = false) =>
+        DevelopmentHistory.CompareWindow(_frames, player, date, months, preferPredicted);
 
     private void Invalidate()
     {

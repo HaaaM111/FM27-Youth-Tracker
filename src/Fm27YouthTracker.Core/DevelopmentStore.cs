@@ -9,6 +9,9 @@ public sealed class DevelopmentStore
 {
     private const string FrameHeader = "player_uid,name,birth_date,age,position,ca,ca_predicted,pa,pa_source,attributes";
     private const string FavoritesHeader = "player_uid,name";
+    // Parsed frames are cached per monthly file and reused while the file's size/timestamp is unchanged.
+    private sealed record CachedFrame(long Length, DateTime WriteUtc, DevelopmentFrame Frame);
+    private static readonly Dictionary<string, CachedFrame> FrameCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _historyDir;
     private readonly string _favoritesPath;
 
@@ -36,6 +39,13 @@ public sealed class DevelopmentStore
                 continue;
             try
             {
+                var file = new FileInfo(path);
+                if (FrameCache.TryGetValue(path, out var cached) &&
+                    cached.Length == file.Length && cached.WriteUtc == file.LastWriteTimeUtc)
+                {
+                    frames.Add(cached.Frame);
+                    continue;
+                }
                 using var lines = CsvCodec.ReadLines(path).GetEnumerator();
                 if (!lines.MoveNext() || lines.Current != FrameHeader)
                     throw new FormatException("Invalid header");
@@ -65,7 +75,9 @@ public sealed class DevelopmentStore
                 }
                 if (players.Count == 0)
                     throw new FormatException("Empty frame");
-                frames.Add(new DevelopmentFrame(date, players));
+                var frame = new DevelopmentFrame(date, players);
+                FrameCache[path] = new CachedFrame(file.Length, file.LastWriteTimeUtc, frame);
+                frames.Add(frame);
             }
             catch (Exception ex) when (ex is FormatException or OverflowException or JsonException)
             {
@@ -93,7 +105,9 @@ public sealed class DevelopmentStore
                 JsonSerializer.Serialize(p.Attributes),
             })).Append("\r\n");
         }
-        AtomicFile.WriteAllText(Path.Combine(_historyDir, date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".csv"), sb.ToString());
+        var path = Path.Combine(_historyDir, date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".csv");
+        AtomicFile.WriteAllText(path, sb.ToString());
+        FrameCache.Remove(path);
     }
 
     public Dictionary<long, string> LoadFavorites()

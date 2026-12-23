@@ -27,6 +27,8 @@ internal static partial class Overlay
     private static GrowthPeriod _rowsPeriod;
     private static bool _rowsSort;
     private static bool _rowsWide;
+    private static bool _rowsPreferPredicted;
+    private static bool _rowsShowEstimate;
     private static IReadOnlyList<PanelRow> _rows = Array.Empty<PanelRow>();
     private static PlayerSearch _rowsFilter = new();
     private static int _totalRows;
@@ -70,13 +72,13 @@ internal static partial class Overlay
 
         var reading = _service?.CurrentReading;
         var titleY = panel.y + (dense ? 7f : 12f);
-        GUI.Label(new Rect(panel.x + pad, titleY, compact ? panel.width - pad * 2f : panel.width - 240f, 30f),
+        Gui.Label(new Rect(panel.x + pad, titleY, compact ? panel.width - pad * 2f : panel.width - 240f, 30f),
             "青训成长追踪器", _titleStyle);
         var info = reading is null ? "载入青训数据后可查看排名" : compact
             ? $"{_service?.ProfileLabel}  ·  {reading.GameDate:yyyy-MM-dd}  ·  {reading.Players.Count} 名球员"
             : string.Format(CultureInfo.InvariantCulture, "{0:yyyy-MM-dd}  ·  {1} 赛季  ·  {2} 名球员  ·  {3}",
                 reading.GameDate, reading.Season, reading.Players.Count, _service?.ProfileLabel);
-        GUI.Label(new Rect(panel.x + pad, titleY + 32f, panel.width - pad * 2f, 20f), info, _infoStyle);
+        Gui.Label(new Rect(panel.x + pad, titleY + 32f, panel.width - pad * 2f, 20f), info, _infoStyle);
 
         var buttonY = compact ? panel.y + (dense ? 55f : 70f) : panel.y + (dense ? 15f : 22f);
         var right = panel.xMax - pad;
@@ -140,10 +142,10 @@ internal static partial class Overlay
                         () => _growthPeriod = GrowthPeriod.Month);
                     DrawViewTab("season", bodyX + 64f, tableY, 72f, "本赛季", _growthPeriod == GrowthPeriod.Season,
                         () => _growthPeriod = GrowthPeriod.Season);
-                    var growth = reading is null ? null : _service?.Development.Growth(reading.GameDate, reading.Players, _growthPeriod);
+                    var growth = reading is null ? null : _service?.Development.Growth(reading.GameDate, reading.Players, _growthPeriod, PreferPredicted);
                     var range = growth?.BaselineDate is { } start
                         ? $"{start:yyyy-MM-dd} 至 {growth.CurrentDate:yyyy-MM-dd}" : "等待历史快照";
-                    GUI.Label(new Rect(bodyX + 144f, tableY, bodyW - 144f, 30f), range, _hintStyle);
+                    Gui.Label(new Rect(bodyX + 144f, tableY, bodyW - 144f, 30f), range, _hintStyle);
                     tableY += 38f;
                 }
                 DrawDevelopmentList(bodyX, tableY, bodyW, footerY, reading);
@@ -157,23 +159,26 @@ internal static partial class Overlay
         status ??= _service?.LastStatus ?? "就绪";
         if (_noticeUntil > Time.realtimeSinceStartup && _notice is not null)
             status = _notice;
-        GUI.Label(new Rect(bodyX, footerY + 3f, bodyW, 20f), status, _footerStyle);
+        Gui.Label(new Rect(bodyX, footerY + 3f, bodyW, 20f), status, _footerStyle);
+        var estimateHint = ShowEstimateMarker ? "" : " · 已隐藏 ~ 估算标记";
         var note = _view switch
         {
-            PanelView.Growth => "同源 CA 或预测 CA 比较 · ~ 表示预测 · 缺少基线者不参与",
+            PanelView.Growth => (ShowEstimateMarker ? "同源 CA 或预测 CA 比较 · ~ 表示预测 · 缺少基线者不参与" : "同源 CA 或预测 CA 比较 · 缺少基线者不参与") + (PreferPredicted ? " · 统一按预测 CA" : ""),
             PanelView.Favorites => "收藏保存在本地，名单外球员仍可查看历史",
             PanelView.Overview => "点击位置可跳转筛选 · 点击潜力余量榜姓名可进入球员页面",
             PanelView.History => "历史来自已保存的快照",
-            PanelView.Compare => "属性仅比较可见值 · 点击表头姓名可进入球员页面 · ~ 表示预测或感知",
-            _ => "~ 表示预测 CA 或感知 PA · 点击姓名进入球员页面",
+            PanelView.Compare => "属性仅比较可见值 · 点击表头姓名可进入球员页面" +
+                (ShowEstimateMarker ? " · ~ 表示预测或感知" : "") + estimateHint,
+            _ => (ShowEstimateMarker ? "~ 表示预测 CA 或感知 PA · 点击姓名进入球员页面" : "点击姓名进入球员页面") +
+                (PreferPredicted ? " · 统一按预测 CA 排名" : ""),
         };
         if (!string.IsNullOrEmpty(_hoveredPosition))
             note = "位置 " + _hoveredPosition + "  ·  " + note;
-        GUI.Label(new Rect(bodyX, footerY + 23f, bodyW, 19f), note, _mutedStyle);
+        Gui.Label(new Rect(bodyX, footerY + 23f, bodyW, 19f), note, _mutedStyle);
 
         var e = Event.current;
         if (e is not null && (e.type == EventType.MouseDown || e.type == EventType.MouseUp ||
-            e.type == EventType.MouseDrag || e.type == EventType.ScrollWheel) && panel.Contains(e.mousePosition))
+            e.type == EventType.MouseDrag || e.type == EventType.ScrollWheel) && panel.Contains(MousePos(e)))
             e.Use();
     }
 
@@ -183,17 +188,32 @@ internal static partial class Overlay
             () => { _scroll = default; _pressedRow = null; action(); }, selected ? null : _buttonHoverStyle);
     }
 
-    private static string CaText(PlayerRecord p) => p.Ca > 0 ? p.Ca.ToString(CultureInfo.InvariantCulture) :
-        p.PredictedCa > 0 ? "~" + p.PredictedCa.ToString(CultureInfo.InvariantCulture) : "—";
+    private static string CaText(PlayerRecord p)
+    {
+        if (PreferPredicted)
+        {
+            if (p.PredictedCa > 0)
+                return MarkEstimate(p.PredictedCa.ToString(CultureInfo.InvariantCulture), true);
+            return p.Ca > 0 ? p.Ca.ToString(CultureInfo.InvariantCulture) : "—";
+        }
+        if (p.Ca > 0)
+            return p.Ca.ToString(CultureInfo.InvariantCulture);
+        return p.PredictedCa > 0
+            ? MarkEstimate(p.PredictedCa.ToString(CultureInfo.InvariantCulture), true)
+            : "—";
+    }
+
     private static string PaText(PlayerRecord p) => p.Pa > 0
-        ? (p.PaIsReal ? "" : "~") + p.Pa.ToString(CultureInfo.InvariantCulture) : "—";
+        ? MarkEstimate(p.Pa.ToString(CultureInfo.InvariantCulture), !p.PaIsReal) : "—";
 
     private static IReadOnlyList<PanelRow> GetPanelRows(YouthSquadReading? reading, bool wide)
     {
         var development = _service?.Development;
+        var preferPredicted = PreferPredicted;
+        var showEstimate = ShowEstimateMarker;
         if (_rowsRevision == (development?.Revision ?? 0) && ReferenceEquals(_rowsReading, reading) &&
             _rowsView == _view && _rowsPeriod == _growthPeriod && _rowsSort == _sortByCa && _rowsWide == wide &&
-            _rowsFilter == _search)
+            _rowsFilter == _search && _rowsPreferPredicted == preferPredicted && _rowsShowEstimate == showEstimate)
             return _rows;
         _rowsReading = reading;
         _rowsRevision = development?.Revision ?? 0;
@@ -202,11 +222,13 @@ internal static partial class Overlay
         _rowsSort = _sortByCa;
         _rowsWide = wide;
         _rowsFilter = _search;
+        _rowsPreferPredicted = preferPredicted;
+        _rowsShowEstimate = showEstimate;
         var players = reading?.Players ?? Array.Empty<PlayerRecord>();
         if (_view == PanelView.Growth && reading is not null && development is not null)
         {
-            _rows = development.Growth(reading.GameDate, players, _growthPeriod).Rows.Select((r, i) =>
-                new PanelRow(r.Player, i + 1, (!wide && r.Kind == AbilityKind.Predicted ? "~" : "") +
+            _rows = development.Growth(reading.GameDate, players, _growthPeriod, preferPredicted).Rows.Select((r, i) =>
+                new PanelRow(r.Player, i + 1, (!wide && r.Kind == AbilityKind.Predicted && showEstimate ? "~" : "") +
                     (r.Delta > 0 ? "+" : "") + r.Delta.ToString(CultureInfo.InvariantCulture),
                     r.Kind == AbilityKind.Real ? "真实 CA" : "预测 CA", true, r.Delta)).ToList();
         }
@@ -228,7 +250,7 @@ internal static partial class Overlay
         else
             _rows = Array.Empty<PanelRow>();
         _totalRows = _rows.Count;
-        _rows = _rows.Where(row => _search.Matches(row.Player)).ToList();
+        _rows = _rows.Where(row => _search.Matches(row.Player, preferPredicted)).ToList();
         return _rows;
     }
 
@@ -261,15 +283,15 @@ internal static partial class Overlay
 
         DrawRounded(new Rect(x, y, width, headerH), RaisedColor);
         if (showRank)
-            GUI.Label(new Rect(x + rankX, y, rankW, headerH), _view == PanelView.Favorites ? "序号" : "排名", _headerCenterStyle);
-        GUI.Label(new Rect(x + nameX, y, nameW, headerH), "姓名", _headerStyle);
-        if (showAge) GUI.Label(new Rect(x + ageX, y, ageW, headerH), "年龄", _headerCenterStyle);
-        if (showPosition) GUI.Label(new Rect(x + posX, y, posW, headerH), "位置", _headerCenterStyle);
+            Gui.Label(new Rect(x + rankX, y, rankW, headerH), _view == PanelView.Favorites ? "序号" : "排名", _headerCenterStyle);
+        Gui.Label(new Rect(x + nameX, y, nameW, headerH), "姓名", _headerStyle);
+        if (showAge) Gui.Label(new Rect(x + ageX, y, ageW, headerH), "年龄", _headerCenterStyle);
+        if (showPosition) Gui.Label(new Rect(x + posX, y, posW, headerH), "位置", _headerCenterStyle);
         var firstLabel = _view == PanelView.Growth ? "增长" : wide || _sortByCa && _view == PanelView.Ranking ? "CA" : "PA";
-        GUI.Label(new Rect(x + firstX, y, firstW, headerH), firstLabel, _headerCenterStyle);
+        Gui.Label(new Rect(x + firstX, y, firstW, headerH), firstLabel, _headerCenterStyle);
         if (wide)
-            GUI.Label(new Rect(x + secondX, y, secondW, headerH), _view == PanelView.Growth ? "来源" : "PA", _headerCenterStyle);
-        GUI.Label(new Rect(x + compareX, y, actionW * 3f + 8f, headerH), "操作", _headerCenterStyle);
+            Gui.Label(new Rect(x + secondX, y, secondW, headerH), _view == PanelView.Growth ? "来源" : "PA", _headerCenterStyle);
+        Gui.Label(new Rect(x + compareX, y, actionW * 3f + 8f, headerH), "操作", _headerCenterStyle);
 
         var list = new Rect(x, y + headerH + 2f, width, Mathf.Max(1f, footerY - y - headerH - 6f));
         if (rows.Count == 0)
@@ -281,14 +303,14 @@ internal static partial class Overlay
                 PanelView.Growth => "暂无可比较的成长数据，请先保存至少两期快照",
                 _ => "暂无青训数据，请载入存档后刷新",
             };
-            GUI.Label(new Rect(list.x + 6f, list.y + Mathf.Min(20f, list.height / 4f), list.width - 12f, 28f),
+            Gui.Label(new Rect(list.x + 6f, list.y + Mathf.Min(20f, list.height / 4f), list.width - 12f, 28f),
                 message, _cellCenterStyle);
             return;
         }
 
         var maxScroll = Mathf.Max(0f, rows.Count * RowHeight - list.height);
         var e = Event.current;
-        if (e is not null && e.type == EventType.ScrollWheel && list.Contains(e.mousePosition))
+        if (e is not null && e.type == EventType.ScrollWheel && list.Contains(MousePos(e)))
         {
             _scroll.y = Mathf.Clamp(_scroll.y + e.delta.y * RowHeight, 0f, maxScroll);
             e.Use();
@@ -296,7 +318,7 @@ internal static partial class Overlay
         _scroll.y = Mathf.Clamp(_scroll.y, 0f, maxScroll);
         DrawListScrollbar(list, maxScroll);
         var hover = HandleDevelopmentRows(list, rows, nameX, nameW, compareX, favoriteX, historyX, actionW, contentW);
-        GUI.BeginClip(list);
+        Gui.BeginClip(list);
         try
         {
             for (var i = 0; i < rows.Count; i++)
@@ -312,17 +334,17 @@ internal static partial class Overlay
                 DrawRect(new Rect(0f, rowY + RowHeight - 1f, contentW, 1f), DividerColor);
                 var rank = row.Rank > 0 ? row.Rank.ToString(CultureInfo.InvariantCulture) : "—";
                 if (showRank)
-                    GUI.Label(new Rect(rankX, rowY, rankW, RowHeight), rank, row.Rank is > 0 and <= 3 ? _accentStyle : _cellCenterStyle);
-                GUI.Label(new Rect(nameX, rowY, nameW, RowHeight), row.Active ? row.Player.Name : row.Player.Name + " · 名单外",
+                    Gui.Label(new Rect(rankX, rowY, rankW, RowHeight), rank, row.Rank is > 0 and <= 3 ? _accentStyle : _cellCenterStyle);
+                Gui.Label(new Rect(nameX, rowY, nameW, RowHeight), row.Active ? row.Player.Name : row.Player.Name + " · 名单外",
                     !row.Active ? _mutedStyle : hover is { Action: RowAction.Open } && hovered ? _playerNameHoverStyle : _playerNameStyle);
                 if (showAge)
-                    GUI.Label(new Rect(ageX, rowY, ageW, RowHeight), row.Player.Age > 0 ? row.Player.Age.ToString(CultureInfo.InvariantCulture) : "—", _cellDimStyle);
+                    Gui.Label(new Rect(ageX, rowY, ageW, RowHeight), row.Player.Age > 0 ? row.Player.Age.ToString(CultureInfo.InvariantCulture) : "—", _cellDimStyle);
                 if (showPosition)
-                    GUI.Label(new Rect(posX, rowY, posW, RowHeight), row.Player.Position, _cellDimStyle);
-                GUI.Label(new Rect(firstX, rowY, firstW, RowHeight), row.First,
+                    Gui.Label(new Rect(posX, rowY, posW, RowHeight), row.Player.Position, _cellDimStyle);
+                Gui.Label(new Rect(firstX, rowY, firstW, RowHeight), row.First,
                     _view == PanelView.Growth && row.Delta > 0 ? _accentStyle : _valueStyle);
                 if (wide)
-                    GUI.Label(new Rect(secondX, rowY, secondW, RowHeight), row.Second, _cellDimStyle);
+                    Gui.Label(new Rect(secondX, rowY, secondW, RowHeight), row.Second, _cellDimStyle);
                 var favorite = _service?.Development.IsFavorite(row.Player.Uid) == true;
                 var selected = _compareIds.Contains(row.Player.Uid);
                 DrawRowButton(new Rect(compareX, rowY + 3f, actionW, 28f), selected ? "已选" : "对比", selected,
@@ -334,14 +356,14 @@ internal static partial class Overlay
                     hovered && hover?.Action == RowAction.History);
             }
         }
-        finally { GUI.EndClip(); }
+        finally { Gui.EndClip(); }
     }
 
     private static void DrawRowButton(Rect rect, string label, bool selected, bool hover, bool enabled = true)
     {
         if (Event.current is not null && Event.current.type != EventType.Repaint) return;
-        GUI.backgroundColor = Color.white;
-        GUI.Box(rect, label, !enabled ? _rowDisabledStyle : hover ? _rowHoverStyle : selected ? _rowSelectedStyle : _rowStyle);
+        Gui.backgroundColor = Color.white;
+        Gui.Box(rect, label, !enabled ? _rowDisabledStyle : hover ? _rowHoverStyle : selected ? _rowSelectedStyle : _rowStyle);
     }
 
     private static RowTarget? HandleDevelopmentRows(Rect list, IReadOnlyList<PanelRow> rows,
@@ -351,10 +373,10 @@ internal static partial class Overlay
         if (e is null) return null;
         RowTarget? target = null;
         PanelRow? row = null;
-        if (list.Contains(e.mousePosition))
+        if (list.Contains(MousePos(e)))
         {
-            var localX = e.mousePosition.x - list.x;
-            var index = Mathf.FloorToInt((e.mousePosition.y - list.y + _scroll.y) / RowHeight);
+            var localX = MousePos(e).x - list.x;
+            var index = Mathf.FloorToInt((MousePos(e).y - list.y + _scroll.y) / RowHeight);
             if (index >= 0 && index < rows.Count && localX < contentW)
             {
                 row = rows[index];
@@ -411,17 +433,17 @@ internal static partial class Overlay
         if (e is not null)
         {
             if (e.type == EventType.MouseDown && e.button == 0 &&
-                new Rect(x - 4f, track.y, 12f, track.height).Contains(e.mousePosition))
+                new Rect(x - 4f, track.y, 12f, track.height).Contains(MousePos(e)))
             {
                 _scrollDragging = true;
-                _scrollDragOffset = new Rect(x - 4f, thumbY, 12f, thumbH).Contains(e.mousePosition)
-                    ? e.mousePosition.y - thumbY : thumbH * 0.5f;
-                _scroll.y = Mathf.Clamp01((e.mousePosition.y - _scrollDragOffset - track.y) / travel) * maxScroll;
+                _scrollDragOffset = new Rect(x - 4f, thumbY, 12f, thumbH).Contains(MousePos(e))
+                    ? MousePos(e).y - thumbY : thumbH * 0.5f;
+                _scroll.y = Mathf.Clamp01((MousePos(e).y - _scrollDragOffset - track.y) / travel) * maxScroll;
                 e.Use();
             }
             else if (_scrollDragging && e.type == EventType.MouseDrag)
             {
-                _scroll.y = Mathf.Clamp01((e.mousePosition.y - _scrollDragOffset - track.y) / travel) * maxScroll;
+                _scroll.y = Mathf.Clamp01((MousePos(e).y - _scrollDragOffset - track.y) / travel) * maxScroll;
                 e.Use();
             }
             else if (_scrollDragging && e.type is EventType.MouseUp or EventType.MouseLeaveWindow)

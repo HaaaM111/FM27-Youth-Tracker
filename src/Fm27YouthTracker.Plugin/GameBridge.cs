@@ -82,7 +82,41 @@ public sealed class GameBridge
         ["前锋"] = "ST",
         ["前锋 (中)"] = "ST",
         ["中锋"] = "ST",
+        // Compact multi-side forms the game emits for two-footed / two-sided players.
+        ["右左"] = "DR",
+        ["左右"] = "DL",
+        ["中左"] = "DC",
+        ["中右"] = "DC",
+        ["左中"] = "DL",
+        ["右中"] = "DR",
+        ["左"] = "DL",
+        ["右"] = "DR",
+        ["中"] = "DC",
+        // English shorthands.
+        ["AM (C)"] = "AMC",
+        ["AM (L)"] = "AML",
+        ["AM (R)"] = "AMR",
+        ["M (C)"] = "MC",
+        ["M (L)"] = "ML",
+        ["M (R)"] = "MR",
+        ["D (C)"] = "DC",
+        ["D (L)"] = "DL",
+        ["D (R)"] = "DR",
+        ["WB (L)"] = "WBL",
+        ["WB (R)"] = "WBR",
+        ["ST (C)"] = "ST",
     };
+
+    private static readonly HashSet<string> PositionAbbreviations = new(StringComparer.Ordinal)
+    {
+        "GK", "DC", "SW", "DL", "DR", "WBL", "WBR", "DM", "MC", "ML", "MR",
+        "AMC", "AML", "AMR", "ST",
+    };
+
+    private static readonly string[] PositionLabelKeysByLength =
+        PositionLabels.Keys.OrderByDescending(k => k.Length).ThenBy(k => k, StringComparer.Ordinal).ToArray();
+
+    private static readonly char[] PositionSeparators = { '/', ',', ';', '|', '+', '&', ' ' };
 
     private readonly List<object> _rootKeep = new();
     private bool _playersUnavailableLogged;
@@ -555,13 +589,79 @@ public sealed class GameBridge
     {
         if (!string.IsNullOrEmpty(shortPos))
         {
-            var normalized = shortPos.Replace("（", "(").Replace("）", ")").Trim();
-            if (PositionLabels.TryGetValue(normalized, out var abbr))
+            var normalized = NormalizePositionText(shortPos);
+            if (TryResolvePositionText(normalized, out var abbr))
                 return abbr;
             if (_unknownPositions.Add(normalized))
                 PluginLog.Warn($"GameBridge: 未知位置文本 '{normalized}'，将回退到位掩码。");
         }
         return MaskToAbbreviation(mask);
+    }
+
+    private static string NormalizePositionText(string text) => text
+        .Replace("（", "(").Replace("）", ")")
+        .Replace("／", "/").Replace("，", ",").Replace("、", ",")
+        .Replace("；", ";").Replace("｜", "|").Replace("　", " ")
+        .Trim();
+
+    /// <summary>Resolves a single or multi-position label (e.g. "右左", "DC/DM", "左后卫,右后卫") to its primary abbreviation.</summary>
+    private static bool TryResolvePositionText(string normalized, out string abbr)
+    {
+        if (PositionLabels.TryGetValue(normalized, out abbr))
+            return true;
+        var parts = normalized.Split(PositionSeparators, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var raw in parts)
+        {
+            var part = raw.Trim();
+            if (part.Length == 0)
+                continue;
+            if (PositionLabels.TryGetValue(part, out abbr))
+                return true;
+            var upper = part.ToUpperInvariant();
+            if (PositionAbbreviations.Contains(upper))
+            {
+                abbr = upper;
+                return true;
+            }
+            if (!string.IsNullOrEmpty(upper) && PositionLabels.TryGetValue(upper, out abbr))
+                return true;
+            // Labels with extra decorations, e.g. "左后卫(进攻)": match the longest embedded known label.
+            foreach (var key in PositionLabelKeysByLength)
+            {
+                if (part.Contains(key, StringComparison.Ordinal))
+                {
+                    abbr = PositionLabels[key];
+                    return true;
+                }
+            }
+            // Concatenated abbreviations such as "DCDM".
+            if (part.All(c => c is >= 'A' and <= 'Z'))
+            {
+                string? matched = null;
+                foreach (var candidate in PositionAbbreviations)
+                {
+                    if (upper.StartsWith(candidate, StringComparison.Ordinal) &&
+                        (matched is null || candidate.Length > matched.Length))
+                        matched = candidate;
+                }
+                if (matched is not null)
+                {
+                    abbr = matched;
+                    return true;
+                }
+            }
+        }
+        // No delimiter: fall back to the first embedded Chinese label.
+        foreach (var key in PositionLabelKeysByLength)
+        {
+            if (key.Length >= 2 && normalized.Contains(key, StringComparison.Ordinal))
+            {
+                abbr = PositionLabels[key];
+                return true;
+            }
+        }
+        abbr = "";
+        return false;
     }
 
     private static string MaskToAbbreviation(int mask)

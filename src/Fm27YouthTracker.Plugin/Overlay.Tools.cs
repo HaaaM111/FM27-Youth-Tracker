@@ -54,9 +54,9 @@ internal static partial class Overlay
         if (_rowStyle is not null) return;
         _searchStyle = MakeLabelStyle(15, FontStyle.Normal, TextColor, TextAnchor.MiddleLeft);
         _searchBoxStyle = MakeBoxStyle(MakeRoundedTexture(18, 5, SurfaceColor));
-        _searchBoxStyle.border = new RectOffset { left = 6, right = 6, top = 6, bottom = 6 };
+        _searchBoxStyle.border = new RectOffset { left = ScaledPx(6), right = ScaledPx(6), top = ScaledPx(6), bottom = ScaledPx(6) };
         _searchBoxFocusedStyle = MakeBoxStyle(MakeRoundedTexture(18, 5, RaisedColor));
-        _searchBoxFocusedStyle.border = new RectOffset { left = 6, right = 6, top = 6, bottom = 6 };
+        _searchBoxFocusedStyle.border = new RectOffset { left = ScaledPx(6), right = ScaledPx(6), top = ScaledPx(6), bottom = ScaledPx(6) };
         _rowStyle = RowStyle(SurfaceColor, RaisedColor, PanelColor, MutedColor);
         _rowHoverStyle = RowStyle(DividerColor, DividerColor, SurfaceColor, Color.white);
         _rowSelectedStyle = RowStyle(new Color(0.10f, 0.27f, 0.27f, 1f), RaisedColor, SurfaceColor, AccentColor);
@@ -88,7 +88,7 @@ internal static partial class Overlay
     {
         var e = Event.current;
         if (_searchFocused && (!Application.isFocused ||
-            (e?.type == EventType.MouseDown && !_searchRect.Contains(e.mousePosition))))
+            (e?.type == EventType.MouseDown && !_searchRect.Contains(MousePos(e)))))
             ReleaseSearch();
     }
 
@@ -111,7 +111,7 @@ internal static partial class Overlay
                 HandleSearchKey(e);
             }
         }
-        var clicked = e?.type == EventType.MouseDown && e.button == 0 && _searchRect.Contains(e.mousePosition);
+        var clicked = e?.type == EventType.MouseDown && e.button == 0 && _searchRect.Contains(MousePos(e));
         if (clicked)
         {
             _searchFocused = true;
@@ -123,7 +123,7 @@ internal static partial class Overlay
             else
             {
                 _searchSelectAnchor = -1;
-                _searchCaret = SearchCaretIndexAt(_search.Query, e.mousePosition.x - (_searchRect.x + 9f) + _searchScrollX);
+                _searchCaret = SearchCaretIndexAt(_search.Query, MousePos(e).x - (_searchRect.x + 9f) + _searchScrollX);
             }
             e.Use();
         }
@@ -176,18 +176,18 @@ internal static partial class Overlay
                 });
         }
         y += (columns == 4 ? 34f : 68f);
-        GUI.Label(new Rect(x, y, width - 64f, 26f), $"再次点击切换 · 显示 {_rows.Count} / {_totalRows}", _mutedStyle);
+        Gui.Label(new Rect(x, y, width - 64f, 26f), $"再次点击切换 · 显示 {_rows.Count} / {_totalRows}", _mutedStyle);
         DrawViewTab("filter-reset", x + width - 58f, y, 58f, "重置", false, () => _search = new PlayerSearch());
         return y + 32f;
     }
 
     private static void DrawSearchField()
     {
-        GUI.Box(_searchRect, GUIContent.none, _searchFocused ? _searchBoxFocusedStyle : _searchBoxStyle);
+        Gui.Box(_searchRect, GUIContent.none, _searchFocused ? _searchBoxFocusedStyle : _searchBoxStyle);
         var query = _search.Query;
         if (query.Length == 0 && !_searchFocused)
         {
-            GUI.Label(new Rect(_searchRect.x + 9f, _searchRect.y, _searchRect.width - 12f, _searchRect.height),
+            Gui.Label(new Rect(_searchRect.x + 9f, _searchRect.y, _searchRect.width - 12f, _searchRect.height),
                 "搜索姓名 / ID / 位置", _mutedStyle);
             return;
         }
@@ -211,7 +211,7 @@ internal static partial class Overlay
             else scroll = Mathf.Min(_searchScrollX, textW - content.width + 2f);
         }
         _searchScrollX = scroll;
-        GUI.BeginClip(content);
+        Gui.BeginClip(content);
         try
         {
             if (_searchFocused && _searchSelectAnchor >= 0 && _searchSelectAnchor != caret)
@@ -223,17 +223,17 @@ internal static partial class Overlay
                 DrawRect(new Rect(sx, content.height * 0.5f - 9f, Mathf.Max(1f, ex - sx), 18f),
                     new Color(0.27f, 0.85f, 0.74f, 0.28f));
             }
-            GUI.Label(new Rect(-scroll, 0f, Mathf.Max(content.width, textW + 4f), content.height), shown, _searchStyle);
+            Gui.Label(new Rect(-scroll, 0f, Mathf.Max(content.width, textW + 4f), content.height), shown, _searchStyle);
             if (_searchFocused)
                 DrawRect(new Rect(caretW - scroll, content.height * 0.5f - 8f, 1.5f, 16f), new Color(1f, 1f, 1f, 0.9f));
         }
-        finally { GUI.EndClip(); }
+        finally { Gui.EndClip(); }
     }
 
     private static float MeasureSearchText(string text)
     {
         if (string.IsNullOrEmpty(text) || _searchStyle is null) return 0f;
-        try { return _searchStyle.CalcSize(new GUIContent(text)).x; }
+        try { return _searchStyle.CalcSize(new GUIContent(text)).x / _uiScale; }
         catch { return text.Length * 8f; }
     }
 
@@ -416,8 +416,8 @@ internal static partial class Overlay
         _compareSelectionRevision = _selectionRevision;
         _compareA = reading?.Players.FirstOrDefault(p => _compareIds.Count > 0 && p.Uid == _compareIds[0]);
         _compareB = reading?.Players.FirstOrDefault(p => _compareIds.Count > 1 && p.Uid == _compareIds[1]);
-        _compareGrowthA = reading is not null && _compareA is not null ? development?.CompareWindow(_compareA, reading.GameDate, 6) : null;
-        _compareGrowthB = reading is not null && _compareB is not null ? development?.CompareWindow(_compareB, reading.GameDate, 6) : null;
+        _compareGrowthA = reading is not null && _compareA is not null ? development?.CompareWindow(_compareA, reading.GameDate, 6, PreferPredicted) : null;
+        _compareGrowthB = reading is not null && _compareB is not null ? development?.CompareWindow(_compareB, reading.GameDate, 6, PreferPredicted) : null;
         _compareAttributes = (_compareA?.Attributes.Keys ?? Enumerable.Empty<string>())
             .Concat(_compareB?.Attributes.Keys ?? Enumerable.Empty<string>()).Distinct(StringComparer.Ordinal)
             .OrderByDescending(key => _compareA?.Attributes.ContainsKey(key) == true && _compareB?.Attributes.ContainsKey(key) == true)
@@ -436,21 +436,21 @@ internal static partial class Overlay
         var labelW = Mathf.Min(96f, width * 0.28f);
         var colW = (width - labelW) / 2f;
         DrawRounded(new Rect(x, y, width, 34f), RaisedColor);
-        GUI.Label(new Rect(x + 6f, y, labelW - 8f, 34f), "球员", _headerStyle);
+        Gui.Label(new Rect(x + 6f, y, labelW - 8f, 34f), "球员", _headerStyle);
         if (_compareA is { } ca)
             Clickable("compare-open-a", new Rect(x + labelW, y, colW, 34f), ca.Name, _playerNameStyle,
                 () => _pendingPlayerUid = ca.Uid, _playerNameHoverStyle);
         else
-            GUI.Label(new Rect(x + labelW, y, colW, 34f), "选择球员 A", _headerCenterStyle);
+            Gui.Label(new Rect(x + labelW, y, colW, 34f), "选择球员 A", _headerCenterStyle);
         if (_compareB is { } cb)
             Clickable("compare-open-b", new Rect(x + labelW + colW, y, colW, 34f), cb.Name, _playerNameStyle,
                 () => _pendingPlayerUid = cb.Uid, _playerNameHoverStyle);
         else
-            GUI.Label(new Rect(x + labelW + colW, y, colW, 34f), "选择球员 B", _headerCenterStyle);
+            Gui.Label(new Rect(x + labelW + colW, y, colW, 34f), "选择球员 B", _headerCenterStyle);
         y += 38f;
         if (_compareA is null || _compareB is null)
         {
-            GUI.Label(new Rect(x, y + 12f, width, 30f), "返回列表，在两名球员旁点击「对比」", _cellCenterStyle);
+            Gui.Label(new Rect(x, y + 12f, width, 30f), "返回列表，在两名球员旁点击「对比」", _cellCenterStyle);
             if (_compareIds.Count > 0)
                 DrawViewTab("compare-remove-a", x, y + 48f, 90f, "移除 A", false, () => ToggleComparison(_compareIds[0]));
             if (_compareIds.Count > 1)
@@ -463,24 +463,24 @@ internal static partial class Overlay
         DrawCompareLine(x, ref y, width, labelW, colW, "位置", a.Position, b.Position);
         DrawCompareLine(x, ref y, width, labelW, colW, "CA", CaText(a), CaText(b));
         DrawCompareLine(x, ref y, width, labelW, colW, "PA", PaText(a), PaText(b));
-        DrawCompareLine(x, ref y, width, labelW, colW, "潜力余量", SquadAnalytics.FormatGap(a), SquadAnalytics.FormatGap(b));
-        DrawCompareLine(x, ref y, width, labelW, colW, "兑现度", SquadAnalytics.FormatCompletion(a), SquadAnalytics.FormatCompletion(b));
+        DrawCompareLine(x, ref y, width, labelW, colW, "潜力余量", GapText(a), GapText(b));
+        DrawCompareLine(x, ref y, width, labelW, colW, "兑现度", SquadAnalytics.FormatCompletion(a, PreferPredicted), SquadAnalytics.FormatCompletion(b, PreferPredicted));
         DrawCompareLine(x, ref y, width, labelW, colW, "近 6 月", GrowthText(_compareGrowthA), GrowthText(_compareGrowthB));
         DrawRounded(new Rect(x, y + 3f, width, 28f), RaisedColor);
-        GUI.Label(new Rect(x + 6f, y + 3f, labelW - 8f, 28f), "属性", _headerStyle);
-        GUI.Label(new Rect(x + labelW, y + 3f, width - labelW, 28f), "高值以青绿色标示", _hintStyle);
+        Gui.Label(new Rect(x + 6f, y + 3f, labelW - 8f, 28f), "属性", _headerStyle);
+        Gui.Label(new Rect(x + labelW, y + 3f, width - labelW, 28f), "高值以青绿色标示", _hintStyle);
         y += 34f;
         var list = new Rect(x, y, width, Mathf.Max(1f, footerY - y - 4f));
         var maxScroll = Mathf.Max(0f, _compareAttributes.Count * RowHeight - list.height);
         var e = Event.current;
-        if (e?.type == EventType.ScrollWheel && list.Contains(e.mousePosition))
+        if (e?.type == EventType.ScrollWheel && list.Contains(MousePos(e)))
         {
             _scroll.y = Mathf.Clamp(_scroll.y + e.delta.y * RowHeight, 0f, maxScroll);
             e.Use();
         }
         _scroll.y = Mathf.Clamp(_scroll.y, 0f, maxScroll);
         DrawListScrollbar(list, maxScroll);
-        GUI.BeginClip(list);
+        Gui.BeginClip(list);
         try
         {
             for (var i = 0; i < _compareAttributes.Count; i++)
@@ -491,15 +491,18 @@ internal static partial class Overlay
                 var hasA = a.Attributes.TryGetValue(key, out var av);
                 var hasB = b.Attributes.TryGetValue(key, out var bv);
                 if ((i & 1) == 1) DrawRect(new Rect(0, rowY, width - 14f, RowHeight), SurfaceColor);
-                GUI.Label(new Rect(6f, rowY, labelW - 8f, RowHeight), AttributeNames.GetValueOrDefault(key, key), _cellStyle);
-                GUI.Label(new Rect(labelW, rowY, colW, RowHeight), hasA ? av.ToString() : "—",
+                Gui.Label(new Rect(6f, rowY, labelW - 8f, RowHeight), AttributeNames.GetValueOrDefault(key, key), _cellStyle);
+                Gui.Label(new Rect(labelW, rowY, colW, RowHeight), hasA ? av.ToString() : "—",
                     hasA && hasB && av > bv ? _accentStyle : _cellCenterStyle);
-                GUI.Label(new Rect(labelW + colW, rowY, colW, RowHeight), hasB ? bv.ToString() : "—",
+                Gui.Label(new Rect(labelW + colW, rowY, colW, RowHeight), hasB ? bv.ToString() : "—",
                     hasA && hasB && bv > av ? _accentStyle : _cellCenterStyle);
             }
         }
-        finally { GUI.EndClip(); }
+        finally { Gui.EndClip(); }
     }
+
+    private static string GapText(PlayerRecord p) =>
+        SquadAnalytics.FormatGap(p, PreferPredicted, ShowEstimateMarker);
 
     private static string GrowthText(GrowthRow? row) => row is null ? "—" :
         (row.Delta > 0 ? "+" : "") + row.Delta.ToString(CultureInfo.InvariantCulture) +
@@ -508,9 +511,9 @@ internal static partial class Overlay
     private static void DrawCompareLine(float x, ref float y, float width, float labelW, float colW,
         string label, string a, string b)
     {
-        GUI.Label(new Rect(x + 6f, y, labelW - 8f, 28f), label, _cellStyle);
-        GUI.Label(new Rect(x + labelW, y, colW, 28f), a, _valueStyle);
-        GUI.Label(new Rect(x + labelW + colW, y, colW, 28f), b, _valueStyle);
+        Gui.Label(new Rect(x + 6f, y, labelW - 8f, 28f), label, _cellStyle);
+        Gui.Label(new Rect(x + labelW, y, colW, 28f), a, _valueStyle);
+        Gui.Label(new Rect(x + labelW + colW, y, colW, 28f), b, _valueStyle);
         DrawRect(new Rect(x, y + 27f, width, 1f), DividerColor);
         y += 28f;
     }

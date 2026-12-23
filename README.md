@@ -77,6 +77,9 @@
 | `Guard.MinPlayers` | `1` | 保存快照所需的最低球员数 |
 | `Ui.Enabled` | `true` | 显示游戏内入口胶囊和面板 |
 | `Ui.Hotkey` | `F8` | 面板开关快捷键 |
+| `Ui.Scale` | `0` | 面板与胶囊缩放系数；`0` 按屏幕高度自适应（1080p 为基准），可手动指定如 `1.5` |
+| `Ui.CaPreferPredicted` | `true` | 排名、CA 筛选、总览与成长统一使用预测 CA（PA 仍显示感知潜力） |
+| `Ui.ShowEstimateMarker` | `true` | 在预测 CA / 感知 PA 前显示 `~` 标记；设为 `false` 隐藏 |
 | `Development.AutoProfiles` | `true` | 根据存档文件标识自动隔离档案 |
 | `Development.Profile` | `default` | 关闭自动档案时使用的档案名或完整自动档案 ID |
 | `Development.ImportLegacyProfile` | 空 | 将指定旧档案的历史和收藏导入首次启用的自动档案 |

@@ -36,6 +36,8 @@ internal static partial class Overlay
     private const float BallHeight = 32f;
     private const float RowHeight = 34f;
     private const float CompactWidth = 620f;
+    private const float BaseScreenHeight = 1080f;
+    private static float _uiScale = 1f;
 
     private static readonly Color PanelColor = new(0.055f, 0.085f, 0.125f, 0.985f);
     private static readonly Color SurfaceColor = new(0.085f, 0.13f, 0.18f, 1f);
@@ -71,6 +73,7 @@ internal static partial class Overlay
     private static float _scrollDragOffset;
 
     private static bool _pendingRefresh;
+    private static float _openRefreshAt;
     private static bool _pendingSnapshot;
     private static long? _pendingPlayerUid;
     private static PlayerRecord? _pendingFavorite;
@@ -144,6 +147,7 @@ internal static partial class Overlay
     private static GUIStyle? _tabActiveStyle;
 
     private static YouthSquadReading? _rankingFor;
+    private static bool _rankingPreferPredicted;
     private static IReadOnlyList<RankedPlayer> _ranking = Array.Empty<RankedPlayer>();
     private static IReadOnlyList<RankedPlayer> _rankingByCa = Array.Empty<RankedPlayer>();
 
@@ -167,6 +171,34 @@ internal static partial class Overlay
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    private static bool PreferPredicted => _config?.CaPreferPredicted.Value ?? true;
+    private static bool ShowEstimateMarker => _config?.ShowEstimateMarker.Value ?? true;
+    private static string MarkEstimate(string text, bool estimated) =>
+        estimated && ShowEstimateMarker ? "~" + text : text;
+
+    private static void UpdateUiScale()
+    {
+        var configured = _config?.UiScale.Value ?? 0f;
+        var scale = configured > 0.01f ? configured : Screen.height / BaseScreenHeight;
+        scale = Mathf.Clamp(scale, 0.5f, 4f);
+        if (Mathf.Abs(scale - _uiScale) < 0.001f)
+            return;
+        _uiScale = scale;
+        _stylesReady = false;
+        _rowStyle = null;
+    }
+
+    internal static Rect ScaleRect(Rect rect) =>
+        new(rect.x * _uiScale, rect.y * _uiScale, rect.width * _uiScale, rect.height * _uiScale);
+
+    private static float ScreenWidth => Screen.width / _uiScale;
+    private static float ScreenHeight => Screen.height / _uiScale;
+
+    private static Vector2 MousePos(Event e) =>
+        new(e.mousePosition.x / _uiScale, e.mousePosition.y / _uiScale);
+
+    private static int ScaledPx(float value) => Mathf.Max(1, Mathf.RoundToInt(value * _uiScale));
 
     public static bool Install(SnapshotService service, PluginConfig config, Action frameTick, bool uiEnabled)
     {
@@ -218,6 +250,7 @@ internal static partial class Overlay
             return;
         try
         {
+            UpdateUiScale();
             UpdateWorldVisibility();
             UpdateInputBlock();
             if (!_worldVisible)
@@ -252,6 +285,7 @@ internal static partial class Overlay
             {
                 _pendingSnapshot = false;
                 _pendingRefresh = false;
+                _openRefreshAt = 0f;
                 ResetRetry();
                 var ok = _service?.TakeManualSnapshot() ?? false;
                 if (!ok)
@@ -262,6 +296,17 @@ internal static partial class Overlay
             else if (_pendingRefresh)
             {
                 _pendingRefresh = false;
+                _openRefreshAt = 0f;
+                ResetRetry();
+                var ok = _service?.RefreshForDisplay() ?? false;
+                if (!ok)
+                    ScheduleRetry(snapshot: false);
+                else
+                    AfterReadingUpdated();
+            }
+            else if (_openRefreshAt > 0f && Time.realtimeSinceStartup >= _openRefreshAt)
+            {
+                _openRefreshAt = 0f;
                 ResetRetry();
                 var ok = _service?.RefreshForDisplay() ?? false;
                 if (!ok)
@@ -350,6 +395,7 @@ internal static partial class Overlay
             _pendingHistory = null;
             _pendingRefresh = false;
             _pendingSnapshot = false;
+            _openRefreshAt = 0f;
             _retryLeft = 0;
             _warmupLeft = 0;
             PluginLog.Info("Overlay: 游戏世界未就绪，隐藏悬浮球。");
@@ -689,8 +735,9 @@ internal static partial class Overlay
 
         // UI Toolkit's screen-space convention here is top-left origin pixels (its event system
         // flips Y before calling ScreenToPanel); ScreenToPanel scales into panel layout units.
-        var tl = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(rect.x, rect.y));
-        var br = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(rect.xMax, rect.yMax));
+        var pixel = ScaleRect(rect);
+        var tl = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(pixel.x, pixel.y));
+        var br = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(pixel.xMax, pixel.yMax));
         var left = Mathf.Min(tl.x, br.x);
         var top = Mathf.Min(tl.y, br.y);
         var width = Mathf.Max(1f, Mathf.Abs(br.x - tl.x));
@@ -718,14 +765,14 @@ internal static partial class Overlay
             return false;
         if (!GetCursorPos(out var pt) || !ScreenToClient(hwnd, ref pt))
             return false;
-        guiPos = new Vector2(pt.X, pt.Y);
+        guiPos = new Vector2(pt.X / _uiScale, pt.Y / _uiScale);
         return true;
     }
 
     private static Rect PanelRect()
     {
-        var w = Screen.width;
-        var h = Screen.height;
+        var w = ScreenWidth;
+        var h = ScreenHeight;
         var panelW = Mathf.Min(860f, Mathf.Max(1f, w - 24f));
         var panelH = Mathf.Min(660f, Mathf.Max(1f, h - 88f));
         if (!_ballInitialized)
@@ -761,8 +808,14 @@ internal static partial class Overlay
         PluginLog.Info($"Overlay: 面板 {(_open ? "打开" : "关闭")}（{reason}）");
         if (_open)
         {
-            _pendingRefresh = true;
+            // Show the cached reading immediately; refresh the binding tree a moment later.
+            _pendingRefresh = false;
             _pendingSnapshot = false;
+            _openRefreshAt = Time.realtimeSinceStartup + 0.05f;
+        }
+        else
+        {
+            _openRefreshAt = 0f;
         }
     }
 
@@ -821,6 +874,7 @@ internal static partial class Overlay
             return;
         try
         {
+            UpdateUiScale();
             EnsureStyles();
             if (!_selfTested)
             {
@@ -857,11 +911,11 @@ internal static partial class Overlay
             }
         }
         T("font", () => { if (_font is null) throw new InvalidOperationException("null"); });
-        T("label", () => GUI.Label(new Rect(-100f, -100f, 10f, 10f), "测", _cellStyle));
-        T("box", () => GUI.Box(new Rect(-100f, -100f, 1f, 1f), GUIContent.none, _boxStyle));
-        T("boxText", () => GUI.Box(new Rect(-100f, -100f, 1f, 1f), "测", _buttonStyle));
+        T("label", () => Gui.Label(new Rect(-100f, -100f, 10f, 10f), "测", _cellStyle));
+        T("box", () => Gui.Box(new Rect(-100f, -100f, 1f, 1f), GUIContent.none, _boxStyle));
+        T("boxText", () => Gui.Box(new Rect(-100f, -100f, 1f, 1f), "测", _buttonStyle));
         T("rect", () => DrawRect(new Rect(-100f, -100f, 1f, 1f), new Color(1f, 0f, 0f, 0.5f)));
-        T("clip", () => { GUI.BeginClip(new Rect(-100f, -100f, 1f, 1f)); GUI.EndClip(); });
+        T("clip", () => { Gui.BeginClip(new Rect(-100f, -100f, 1f, 1f)); Gui.EndClip(); });
         PluginLog.Info($"Overlay self-test: font={_font?.name ?? "null"} {sb}");
     }
 
@@ -876,7 +930,7 @@ internal static partial class Overlay
         _ballActiveTex = MakeCapsuleTexture(96, 32, new Color(0.043f, 0.220f, 0.208f, 0.98f), new Color(0.45f, 0.94f, 0.84f, 1f), 1.5f);
         _dotTex = MakeCircleTexture(16, Color.white, Color.white);
         _dotStyle = MakeBoxStyle(_dotTex);
-        _dotStyle.border = new RectOffset { left = 6, right = 6, top = 6, bottom = 6 };
+        _dotStyle.border = new RectOffset { left = ScaledPx(6), right = ScaledPx(6), top = ScaledPx(6), bottom = ScaledPx(6) };
 
         _font = CreateFont();
         _titleStyle = MakeLabelStyle(22, FontStyle.Bold, TextColor, TextAnchor.MiddleLeft);
@@ -912,13 +966,13 @@ internal static partial class Overlay
 
         _boxStyle = MakeBoxStyle(_whiteTex);
         _roundedStyle = MakeBoxStyle(MakeRoundedTexture(32, 10, Color.white));
-        _roundedStyle.border = new RectOffset { left = 10, right = 10, top = 10, bottom = 10 };
+        _roundedStyle.border = new RectOffset { left = ScaledPx(10), right = ScaledPx(10), top = ScaledPx(10), bottom = ScaledPx(10) };
         _ballStyle = MakeBoxStyle(_ballTex);
-        _ballStyle.border = new RectOffset { left = 18, right = 18, top = 0, bottom = 0 };
+        _ballStyle.border = new RectOffset { left = ScaledPx(18), right = ScaledPx(18), top = 0, bottom = 0 };
         _ballHoverStyle = MakeBoxStyle(_ballHoverTex);
-        _ballHoverStyle.border = new RectOffset { left = 18, right = 18, top = 0, bottom = 0 };
+        _ballHoverStyle.border = new RectOffset { left = ScaledPx(18), right = ScaledPx(18), top = 0, bottom = 0 };
         _ballActiveStyle = MakeBoxStyle(_ballActiveTex);
-        _ballActiveStyle.border = new RectOffset { left = 18, right = 18, top = 0, bottom = 0 };
+        _ballActiveStyle.border = new RectOffset { left = ScaledPx(18), right = ScaledPx(18), top = 0, bottom = 0 };
         _stylesReady = true;
     }
 
@@ -955,7 +1009,7 @@ internal static partial class Overlay
         var s = new GUIStyle
         {
             font = _font,
-            fontSize = size,
+            fontSize = ScaledPx(size),
             fontStyle = fontStyle,
             alignment = anchor,
             wordWrap = false,
@@ -973,11 +1027,11 @@ internal static partial class Overlay
         var s = new GUIStyle
         {
             font = _font,
-            fontSize = 14,
+            fontSize = ScaledPx(14),
             fontStyle = FontStyle.Normal,
             alignment = TextAnchor.MiddleCenter,
-            border = new RectOffset { left = 6, right = 6, top = 6, bottom = 6 },
-            padding = new RectOffset { left = 8, right = 8, top = 3, bottom = 3 },
+            border = new RectOffset { left = ScaledPx(6), right = ScaledPx(6), top = ScaledPx(6), bottom = ScaledPx(6) },
+            padding = new RectOffset { left = ScaledPx(8), right = ScaledPx(8), top = ScaledPx(3), bottom = ScaledPx(3) },
         };
         s.normal.background = MakeRoundedTexture(18, 5, normal);
         s.hover.background = MakeRoundedTexture(18, 5, hover);
@@ -1081,18 +1135,18 @@ internal static partial class Overlay
     {
         if (_boxStyle is null)
             return;
-        GUI.backgroundColor = color;
-        GUI.Box(rect, GUIContent.none, _boxStyle);
-        GUI.backgroundColor = Color.white;
+        Gui.backgroundColor = color;
+        Gui.Box(rect, GUIContent.none, _boxStyle);
+        Gui.backgroundColor = Color.white;
     }
 
     private static void DrawRounded(Rect rect, Color color)
     {
         if (_roundedStyle is null || rect.width <= 0f || rect.height <= 0f)
             return;
-        GUI.backgroundColor = color;
-        GUI.Box(rect, GUIContent.none, _roundedStyle);
-        GUI.backgroundColor = Color.white;
+        Gui.backgroundColor = color;
+        Gui.Box(rect, GUIContent.none, _roundedStyle);
+        Gui.backgroundColor = Color.white;
     }
 
     // IMGUI's GUI.Button hot-control tracking is unreliable in the injected component,
@@ -1102,7 +1156,7 @@ internal static partial class Overlay
         var e = Event.current;
         if (e is not null)
         {
-            if (e.type == EventType.MouseDown && e.button == 0 && rect.Contains(e.mousePosition))
+            if (e.type == EventType.MouseDown && e.button == 0 && rect.Contains(MousePos(e)))
             {
                 _pressedControl = id;
                 e.Use();
@@ -1113,7 +1167,7 @@ internal static partial class Overlay
                 {
                     _pressedControl = null;
                     e.Use();
-                    if (rect.Contains(e.mousePosition))
+                    if (rect.Contains(MousePos(e)))
                         onClick();
                     return;
                 }
@@ -1123,17 +1177,17 @@ internal static partial class Overlay
         {
             if (style is not null)
             {
-                GUI.backgroundColor = Color.white;
-                var drawStyle = e is not null && rect.Contains(e.mousePosition) && hoverStyle is not null ? hoverStyle : style;
-                GUI.Box(rect, text, drawStyle);
+                Gui.backgroundColor = Color.white;
+                var drawStyle = e is not null && rect.Contains(MousePos(e)) && hoverStyle is not null ? hoverStyle : style;
+                Gui.Box(rect, text, drawStyle);
             }
         }
     }
 
     private static void DrawBall()
     {
-        var w = Screen.width;
-        var h = Screen.height;
+        var w = ScreenWidth;
+        var h = ScreenHeight;
         if (!_ballInitialized && w > 320 && h > 240)
         {
             _ballInitialized = true;
@@ -1148,20 +1202,20 @@ internal static partial class Overlay
 
         var rect = new Rect(_ballPos.x, _ballPos.y, BallWidth, BallHeight);
         var e = Event.current;
-        var hover = e is not null && rect.Contains(e.mousePosition);
+        var hover = e is not null && rect.Contains(MousePos(e));
 
         if (e is not null)
         {
-            if (e.type == EventType.MouseDown && e.button == 0 && rect.Contains(e.mousePosition))
+            if (e.type == EventType.MouseDown && e.button == 0 && rect.Contains(MousePos(e)))
             {
                 _dragging = true;
                 _dragMoved = false;
-                _dragOffset = e.mousePosition - new Vector2(rect.x, rect.y);
+                _dragOffset = MousePos(e) - new Vector2(rect.x, rect.y);
                 e.Use();
             }
             else if (_dragging && e.type == EventType.MouseDrag)
             {
-                var next = e.mousePosition - _dragOffset;
+                var next = MousePos(e) - _dragOffset;
                 if ((next - _ballPos).sqrMagnitude > 1f)
                     _dragMoved = true;
                 _ballPos = new Vector2(
@@ -1184,8 +1238,8 @@ internal static partial class Overlay
         var capsuleStyle = _open ? _ballActiveStyle : hover ? _ballHoverStyle : _ballStyle;
         if (capsuleStyle is not null)
         {
-            GUI.color = Color.white;
-            GUI.Box(rect, GUIContent.none, capsuleStyle);
+            Gui.color = Color.white;
+            Gui.Box(rect, GUIContent.none, capsuleStyle);
         }
 
         var reading = _service?.CurrentReading;
@@ -1196,16 +1250,16 @@ internal static partial class Overlay
         {
             var dotColor = _open ? new Color(0.55f, 0.98f, 0.87f, 1f) :
                 count > 0 ? AccentColor : MutedColor;
-            GUI.backgroundColor = dotColor;
-            GUI.Box(new Rect(rect.x + 12f, rect.y + (rect.height - 8f) * 0.5f, 8f, 8f), GUIContent.none, _dotStyle);
-            GUI.backgroundColor = Color.white;
+            Gui.backgroundColor = dotColor;
+            Gui.Box(new Rect(rect.x + 12f, rect.y + (rect.height - 8f) * 0.5f, 8f, 8f), GUIContent.none, _dotStyle);
+            Gui.backgroundColor = Color.white;
         }
 
         // Primary label
         if (_ballTextStyle is not null)
         {
             _ballTextStyle.normal.textColor = _open || hover ? Color.white : TextColor;
-            GUI.Label(new Rect(rect.x + 25f, rect.y, 40f, rect.height), "青训", _ballTextStyle);
+            Gui.Label(new Rect(rect.x + 25f, rect.y, 40f, rect.height), "青训", _ballTextStyle);
         }
 
         // Player count badge
@@ -1214,7 +1268,7 @@ internal static partial class Overlay
         if (_ballBadgeStyle is not null)
         {
             _ballBadgeStyle.normal.textColor = count > 0 ? AccentColor : MutedColor;
-            GUI.Label(badgeRect, count > 0 ? count.ToString(CultureInfo.InvariantCulture) : "—", _ballBadgeStyle);
+            Gui.Label(badgeRect, count > 0 ? count.ToString(CultureInfo.InvariantCulture) : "—", _ballBadgeStyle);
         }
 
         // Subtle divider + hotkey/chevron chip on the right
@@ -1223,16 +1277,18 @@ internal static partial class Overlay
         {
             var keyText = _open ? "▴" : (_toggleKey.MainKey == KeyCode.None ? "▾" : _toggleKey.MainKey.ToString());
             _ballKeyStyle.normal.textColor = _open || hover ? TextColor : MutedColor;
-            GUI.Label(new Rect(rect.x + 105f, rect.y, 32f, rect.height), keyText, _ballKeyStyle);
+            Gui.Label(new Rect(rect.x + 105f, rect.y, 32f, rect.height), keyText, _ballKeyStyle);
         }
     }
 
     private static IReadOnlyList<RankedPlayer> GetRanking(YouthSquadReading reading)
     {
-        if (!ReferenceEquals(_rankingFor, reading))
+        var preferPredicted = PreferPredicted;
+        if (!ReferenceEquals(_rankingFor, reading) || _rankingPreferPredicted != preferPredicted)
         {
             _rankingFor = reading;
-            _ranking = YouthRanking.Build(reading.Players);
+            _rankingPreferPredicted = preferPredicted;
+            _ranking = YouthRanking.Build(reading.Players, preferPredicted);
             _rankingByCa = _ranking
                 .OrderBy(r => r.CaRank == 0 ? int.MaxValue : r.CaRank)
                 .ThenBy(r => r.PaRank == 0 ? int.MaxValue : r.PaRank)
@@ -1242,4 +1298,33 @@ internal static partial class Overlay
         }
         return _sortByCa ? _rankingByCa : _ranking;
     }
+}
+
+/// <summary>Scales overlay IMGUI rects from virtual layout units to screen pixels.</summary>
+internal static class Gui
+{
+    public static Color backgroundColor
+    {
+        get => GUI.backgroundColor;
+        set => GUI.backgroundColor = value;
+    }
+
+    public static Color color
+    {
+        get => GUI.color;
+        set => GUI.color = value;
+    }
+
+    public static void Label(Rect rect, string text, GUIStyle? style) =>
+        GUI.Label(Overlay.ScaleRect(rect), text, style);
+
+    public static void Box(Rect rect, GUIContent content, GUIStyle? style) =>
+        GUI.Box(Overlay.ScaleRect(rect), content, style);
+
+    public static void Box(Rect rect, string text, GUIStyle? style) =>
+        GUI.Box(Overlay.ScaleRect(rect), text, style);
+
+    public static void BeginClip(Rect rect) => GUI.BeginClip(Overlay.ScaleRect(rect));
+
+    public static void EndClip() => GUI.EndClip();
 }

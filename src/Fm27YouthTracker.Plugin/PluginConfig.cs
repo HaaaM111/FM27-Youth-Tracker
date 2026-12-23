@@ -18,6 +18,9 @@ internal sealed class PluginConfig
     public ConfigEntry<bool> DebugProbe { get; }
     public ConfigEntry<bool> UiEnabled { get; }
     public ConfigEntry<string> UiHotkey { get; }
+    public ConfigEntry<float> UiScale { get; }
+    public ConfigEntry<bool> CaPreferPredicted { get; }
+    public ConfigEntry<bool> ShowEstimateMarker { get; }
     public ConfigEntry<string> DevelopmentProfile { get; }
     public ConfigEntry<bool> AutoProfiles { get; }
     public ConfigEntry<string> ImportLegacyProfile { get; }
@@ -35,6 +38,9 @@ internal sealed class PluginConfig
         MinPlayers = cfg.Bind("Guard", "MinPlayers", 1, "Reads below this count are treated as failures and nothing is written.");
         UiEnabled = cfg.Bind("Ui", "Enabled", true, "Show the in-game floating ball and youth panel overlay.");
         UiHotkey = cfg.Bind("Ui", "Hotkey", "F8", "Hotkey that opens/closes the in-game youth panel.");
+        UiScale = cfg.Bind("Ui", "Scale", 0f, "Overlay scale factor. 0 = auto from screen height (1080p baseline, clamped 0.75-3).");
+        CaPreferPredicted = cfg.Bind("Ui", "CaPreferPredicted", true, "Use predicted CA consistently for ranking, CA filter, overview and growth even when real CA is readable.");
+        ShowEstimateMarker = cfg.Bind("Ui", "ShowEstimateMarker", true, "Show the ~ prefix on estimated (predicted CA / perceived PA) values.");
         DevelopmentProfile = cfg.Bind("Development", "Profile", "default",
             "Manual profile used when AutoProfiles is false. Letters, digits, - and _ only.");
         AutoProfiles = cfg.Bind("Development", "AutoProfiles", true,

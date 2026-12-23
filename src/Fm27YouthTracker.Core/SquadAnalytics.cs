@@ -56,7 +56,7 @@ public static class SquadAnalytics
         (PositionFilter.Attacker, "前场"),
     };
 
-    public static SquadSummary Summarize(IEnumerable<PlayerRecord> players, int topUpsideLimit = 8)
+    public static SquadSummary Summarize(IEnumerable<PlayerRecord> players, int topUpsideLimit = 8, bool preferPredicted = false)
     {
         var list = players.ToList();
         if (list.Count == 0)
@@ -64,22 +64,22 @@ public static class SquadAnalytics
             return new SquadSummary(
                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 PositionGroups.Select(g => new PositionSummary(g.Group, g.Label, 0, 0, 0, 0, "", 0)).ToList(),
-                BuildAgeBuckets(list),
+                BuildAgeBuckets(list, preferPredicted),
                 Array.Empty<UpsideEntry>());
         }
 
         var ages = list.Where(p => p.Age > 0).Select(p => p.Age).ToList();
-        var cas = list.Select(YouthRanking.EffectiveCa).Where(v => v > 0).ToList();
+        var cas = list.Select(p => YouthRanking.EffectiveCa(p, preferPredicted)).Where(v => v > 0).ToList();
         var pas = list.Where(p => p.Pa > 0).Select(p => p.Pa).ToList();
 
         var upside = list
-            .Select(BuildUpsideEntry)
+            .Select(p => BuildUpsideEntry(p, preferPredicted))
             .Where(u => u is not null)
             .Select(u => u!)
             .ToList();
 
         var positions = PositionGroups
-            .Select(g => BuildPositionSummary(g.Group, g.Label, list.Where(p => PlayerSearch.Group(p.Position) == g.Group).ToList()))
+            .Select(g => BuildPositionSummary(g.Group, g.Label, list.Where(p => PlayerSearch.Group(p.Position) == g.Group).ToList(), preferPredicted))
             .ToList();
 
         var topUpside = upside
@@ -103,13 +103,13 @@ public static class SquadAnalytics
             WithRealCaCount: list.Count(p => p.Ca > 0),
             WithPredictedCaCount: list.Count(p => p.Ca <= 0 && p.PredictedCa > 0),
             Positions: positions,
-            AgeBuckets: BuildAgeBuckets(list),
+            AgeBuckets: BuildAgeBuckets(list, preferPredicted),
             TopUpside: topUpside);
     }
 
-    public static UpsideEntry? BuildUpsideEntry(PlayerRecord player)
+    public static UpsideEntry? BuildUpsideEntry(PlayerRecord player, bool preferPredicted = false)
     {
-        var effectiveCa = YouthRanking.EffectiveCa(player);
+        var effectiveCa = YouthRanking.EffectiveCa(player, preferPredicted);
         if (effectiveCa <= 0 || player.Pa <= 0)
             return null;
 
@@ -121,36 +121,36 @@ public static class SquadAnalytics
             Pa: player.Pa,
             Gap: gap,
             CompletionPercent: completion,
-            CaIsPredicted: player.Ca <= 0 && player.PredictedCa > 0,
+            CaIsPredicted: preferPredicted ? player.PredictedCa > 0 : player.Ca <= 0 && player.PredictedCa > 0,
             PaIsReal: player.PaIsReal);
     }
 
-    public static string FormatGap(PlayerRecord player)
+    public static string FormatGap(PlayerRecord player, bool preferPredicted = false, bool markEstimated = true)
     {
-        var entry = BuildUpsideEntry(player);
+        var entry = BuildUpsideEntry(player, preferPredicted);
         if (entry is null) return "—";
-        var prefix = entry.CaIsPredicted || !entry.PaIsReal ? "~" : "";
+        var prefix = markEstimated && (entry.CaIsPredicted || !entry.PaIsReal) ? "~" : "";
         var sign = entry.Gap > 0 ? "+" : "";
         return prefix + sign + entry.Gap.ToString(CultureInfo.InvariantCulture);
     }
 
-    public static string FormatCompletion(PlayerRecord player)
+    public static string FormatCompletion(PlayerRecord player, bool preferPredicted = false)
     {
-        var entry = BuildUpsideEntry(player);
+        var entry = BuildUpsideEntry(player, preferPredicted);
         if (entry is null) return "—";
         return entry.CompletionPercent.ToString("0.#", CultureInfo.InvariantCulture) + "%";
     }
 
-    private static PositionSummary BuildPositionSummary(PositionFilter group, string label, List<PlayerRecord> members)
+    private static PositionSummary BuildPositionSummary(PositionFilter group, string label, List<PlayerRecord> members, bool preferPredicted)
     {
         if (members.Count == 0)
             return new PositionSummary(group, label, 0, 0, 0, 0, "", 0);
 
-        var cas = members.Select(YouthRanking.EffectiveCa).Where(v => v > 0).ToList();
+        var cas = members.Select(p => YouthRanking.EffectiveCa(p, preferPredicted)).Where(v => v > 0).ToList();
         var pas = members.Where(p => p.Pa > 0).Select(p => p.Pa).ToList();
         var top = members
             .OrderByDescending(p => p.Pa)
-            .ThenByDescending(YouthRanking.EffectiveCa)
+            .ThenByDescending(p => YouthRanking.EffectiveCa(p, preferPredicted))
             .ThenBy(p => p.Name, StringComparer.Ordinal)
             .ThenBy(p => p.Uid)
             .First();
@@ -166,7 +166,7 @@ public static class SquadAnalytics
             TopPlayerUid: top.Uid);
     }
 
-    private static IReadOnlyList<AgeBucketSummary> BuildAgeBuckets(List<PlayerRecord> players)
+    private static IReadOnlyList<AgeBucketSummary> BuildAgeBuckets(List<PlayerRecord> players, bool preferPredicted)
     {
         var buckets = new (string Label, AgeFilter Filter, Func<int, bool> Predicate)[]
         {
@@ -178,7 +178,7 @@ public static class SquadAnalytics
         return buckets.Select(bucket =>
         {
             var members = players.Where(p => bucket.Predicate(p.Age)).ToList();
-            var cas = members.Select(YouthRanking.EffectiveCa).Where(v => v > 0).ToList();
+            var cas = members.Select(p => YouthRanking.EffectiveCa(p, preferPredicted)).Where(v => v > 0).ToList();
             var pas = members.Where(p => p.Pa > 0).Select(p => p.Pa).ToList();
             return new AgeBucketSummary(
                 Label: bucket.Label,

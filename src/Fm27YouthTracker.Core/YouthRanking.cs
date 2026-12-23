@@ -15,14 +15,14 @@ public sealed record RankedPlayer
 
 public static class YouthRanking
 {
-    public static IReadOnlyList<RankedPlayer> Build(IEnumerable<PlayerRecord> players)
+    public static IReadOnlyList<RankedPlayer> Build(IEnumerable<PlayerRecord> players, bool preferPredicted = false)
     {
         var list = players.ToList();
         if (list.Count == 0)
             return Array.Empty<RankedPlayer>();
 
-        var paRanks = ComputeRanks(list, p => p.Pa, p => EffectiveCa(p));
-        var caRanks = ComputeRanks(list, EffectiveCa, p => p.Pa);
+        var paRanks = ComputeRanks(list, p => p.Pa, p => EffectiveCa(p, preferPredicted));
+        var caRanks = ComputeRanks(list, p => EffectiveCa(p, preferPredicted), p => p.Pa);
 
         return list
             .Select(p => new RankedPlayer
@@ -44,8 +44,16 @@ public static class YouthRanking
             .ToList();
     }
 
-    /// <summary>Real CA when readable, otherwise the attribute-based prediction.</summary>
-    public static int EffectiveCa(PlayerRecord p) => p.Ca > 0 ? p.Ca : p.PredictedCa;
+    /// <summary>
+    /// Predicted CA when preferPredicted is enabled and a prediction exists; otherwise real CA when readable,
+    /// falling back to the attribute-based prediction.
+    /// </summary>
+    public static int EffectiveCa(PlayerRecord p, bool preferPredicted = false)
+    {
+        if (preferPredicted && p.PredictedCa > 0)
+            return p.PredictedCa;
+        return p.Ca > 0 ? p.Ca : p.PredictedCa;
+    }
 
     private static Dictionary<long, int> ComputeRanks(
         List<PlayerRecord> players,

@@ -9,7 +9,7 @@ public sealed record PlayerSearch(
     string Query = "", PositionFilter Position = PositionFilter.Any, AgeFilter Age = AgeFilter.Any,
     int MinCa = 0, int MinPa = 0)
 {
-    public bool Matches(PlayerRecord player)
+    public bool Matches(PlayerRecord player, bool preferPredicted = false)
     {
         var query = Query.Trim();
         if (query.Length > 0 &&
@@ -25,12 +25,12 @@ public sealed record PlayerSearch(
                 AgeFilter.Age18Plus => player.Age < 18,
                 _ => false,
             })) return false;
-        if (MinCa > 0 && YouthRanking.EffectiveCa(player) < MinCa) return false;
+        if (MinCa > 0 && YouthRanking.EffectiveCa(player, preferPredicted) < MinCa) return false;
         if (MinPa > 0 && player.Pa < MinPa) return false;
         return true;
     }
 
-    public static PositionFilter Group(string position) => position.Trim().ToUpperInvariant() switch
+    public static PositionFilter Group(string position) => FirstAbbreviation(position) switch
     {
         "GK" => PositionFilter.Goalkeeper,
         "DC" or "SW" or "DL" or "DR" or "WBL" or "WBR" => PositionFilter.Defender,
@@ -38,6 +38,13 @@ public sealed record PlayerSearch(
         "AML" or "AMR" or "ST" => PositionFilter.Attacker,
         _ => PositionFilter.Any,
     };
+
+    private static string FirstAbbreviation(string position)
+    {
+        var text = position.Trim().ToUpperInvariant();
+        var split = text.IndexOfAny(new[] { '/', ',', ';', '|', '+', ' ' });
+        return split > 0 ? text[..split] : text;
+    }
 
     public static int NextThreshold(int current, params int[] values) =>
         values[(Array.IndexOf(values, current) + 1) % values.Length];

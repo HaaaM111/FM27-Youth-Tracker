@@ -29,7 +29,7 @@ public static class DevelopmentHistory
 {
     public static GrowthResult Compare(
         IReadOnlyList<DevelopmentFrame> frames, DateOnly currentDate,
-        IReadOnlyList<PlayerRecord> currentPlayers, GrowthPeriod period)
+        IReadOnlyList<PlayerRecord> currentPlayers, GrowthPeriod period, bool preferPredicted = false)
     {
         var start = period == GrowthPeriod.Month
             ? new DateOnly(currentDate.Year, currentDate.Month, 1)
@@ -45,7 +45,7 @@ public static class DevelopmentHistory
         {
             if (!previous.TryGetValue(player.Uid, out var before))
                 continue;
-            if (ComparePlayer(before, player) is { } row) rows.Add(row);
+            if (ComparePlayer(before, player, preferPredicted) is { } row) rows.Add(row);
         }
 
         return new GrowthResult(baseline.Date, currentDate, rows
@@ -54,9 +54,11 @@ public static class DevelopmentHistory
             .ThenBy(r => r.Player.Uid).ToList());
     }
 
-    public static GrowthRow? ComparePlayer(PlayerRecord before, PlayerRecord current)
+    public static GrowthRow? ComparePlayer(PlayerRecord before, PlayerRecord current, bool preferPredicted = false)
     {
         // Never compare a real CA with an estimate. Both sides must use the same source.
+        if (preferPredicted && before.PredictedCa > 0 && current.PredictedCa > 0)
+            return new GrowthRow(current, before.PredictedCa, current.PredictedCa, AbilityKind.Predicted);
         if (before.Ca > 0 && current.Ca > 0)
             return new GrowthRow(current, before.Ca, current.Ca, AbilityKind.Real);
         if (before.PredictedCa > 0 && current.PredictedCa > 0)
@@ -65,13 +67,13 @@ public static class DevelopmentHistory
     }
 
     public static GrowthRow? CompareWindow(
-        IReadOnlyList<DevelopmentFrame> frames, PlayerRecord current, DateOnly date, int months)
+        IReadOnlyList<DevelopmentFrame> frames, PlayerRecord current, DateOnly date, int months, bool preferPredicted = false)
     {
         var start = date.AddMonths(-months);
         var earlier = frames.Where(f => f.Date < date).OrderBy(f => f.Date).ToList();
         var baseline = earlier.FirstOrDefault(f => f.Date >= start);
         var before = baseline?.Players.FirstOrDefault(p => p.Uid == current.Uid);
-        return before is null ? null : ComparePlayer(before, current);
+        return before is null ? null : ComparePlayer(before, current, preferPredicted);
     }
 
     public static IReadOnlyList<DevelopmentPoint> PlayerPoints(

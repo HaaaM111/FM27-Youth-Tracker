@@ -7,15 +7,19 @@ namespace Fm27YouthTracker.Plugin;
 internal static partial class Overlay
 {
     private static object? _overviewReading;
+    private static bool _overviewPreferPredicted;
     private static SquadSummary? _overviewSummary;
     private static string? _pressedOverviewId;
 
     private static SquadSummary GetOverviewSummary(YouthSquadReading reading)
     {
-        if (ReferenceEquals(_overviewReading, reading) && _overviewSummary is not null)
+        var preferPredicted = PreferPredicted;
+        if (ReferenceEquals(_overviewReading, reading) && _overviewPreferPredicted == preferPredicted &&
+            _overviewSummary is not null)
             return _overviewSummary;
         _overviewReading = reading;
-        _overviewSummary = SquadAnalytics.Summarize(reading.Players, topUpsideLimit: 8);
+        _overviewPreferPredicted = preferPredicted;
+        _overviewSummary = SquadAnalytics.Summarize(reading.Players, topUpsideLimit: 8, preferPredicted);
         return _overviewSummary;
     }
 
@@ -23,7 +27,7 @@ internal static partial class Overlay
     {
         if (reading is null || reading.Players.Count == 0)
         {
-            GUI.Label(new Rect(x, y + 20f, width, 30f), "暂无青训数据，请载入存档后刷新", _cellCenterStyle);
+            Gui.Label(new Rect(x, y + 20f, width, 30f), "暂无青训数据，请载入存档后刷新", _cellCenterStyle);
             return;
         }
 
@@ -32,7 +36,7 @@ internal static partial class Overlay
         var viewRect = new Rect(x, y, width, Mathf.Max(1f, footerY - y - 4f));
         var maxScroll = Mathf.Max(0f, contentH - viewRect.height);
         var e = Event.current;
-        if (e?.type == EventType.ScrollWheel && viewRect.Contains(e.mousePosition))
+        if (e?.type == EventType.ScrollWheel && viewRect.Contains(MousePos(e)))
         {
             _scroll.y = Mathf.Clamp(_scroll.y + e.delta.y * RowHeight, 0f, maxScroll);
             e.Use();
@@ -44,7 +48,7 @@ internal static partial class Overlay
         var hoveredKey = "";
         Action? pendingAction = null;
 
-        GUI.BeginClip(viewRect);
+        Gui.BeginClip(viewRect);
         try
         {
             var curY = -_scroll.y;
@@ -58,7 +62,9 @@ internal static partial class Overlay
                 ("在队人数", summary.TotalPlayers.ToString(CultureInfo.InvariantCulture),
                     $"均龄 {FormatOneDecimal(summary.AverageAge)} 岁", TextColor),
                 ("平均 CA / PA", $"{FormatOneDecimal(summary.AverageCa)} / {FormatOneDecimal(summary.AveragePa)}",
-                    $"真实 CA {summary.WithRealCaCount} · 预测 {summary.WithPredictedCaCount}", TextColor),
+                    PreferPredicted
+                        ? $"统一预测 CA · 共 {summary.WithPredictedCaCount} 人"
+                        : $"真实 CA {summary.WithRealCaCount} · 预测 {summary.WithPredictedCaCount}", TextColor),
                 ("潜力兑现度", summary.AverageCompletionPercent > 0
                     ? summary.AverageCompletionPercent.ToString("0.#", CultureInfo.InvariantCulture) + "%" : "—",
                     $"平均余量 {FormatSignedOneDecimal(summary.AverageGap)}", AccentColor),
@@ -78,8 +84,8 @@ internal static partial class Overlay
 
             // Section: Position breakdown (clickable to filter ranking)
             DrawRounded(new Rect(0f, curY, innerW, 28f), RaisedColor);
-            GUI.Label(new Rect(8f, curY, innerW * 0.45f, 28f), "位置分布", _headerStyle);
-            GUI.Label(new Rect(innerW * 0.45f, curY, innerW * 0.55f - 8f, 28f), "点击位置跳转筛选", _hintStyle);
+            Gui.Label(new Rect(8f, curY, innerW * 0.45f, 28f), "位置分布", _headerStyle);
+            Gui.Label(new Rect(innerW * 0.45f, curY, innerW * 0.55f - 8f, 28f), "点击位置跳转筛选", _hintStyle);
             curY += 32f;
 
             var maxPosCount = Math.Max(1, summary.Positions.Max(p => p.Count));
@@ -106,9 +112,9 @@ internal static partial class Overlay
                 var barX = labelW + countW + 8f;
                 var barW = Mathf.Max(20f, innerW - barX - statsW - 10f);
 
-                GUI.Label(new Rect(8f, curY, labelW, 30f), pos.Label,
+                Gui.Label(new Rect(8f, curY, labelW, 30f), pos.Label,
                     pos.Count > 0 && isHover ? _playerNameHoverStyle : _cellStyle);
-                GUI.Label(new Rect(labelW, curY, countW, 30f), $"{pos.Count} 人", _cellDimStyle);
+                Gui.Label(new Rect(labelW, curY, countW, 30f), $"{pos.Count} 人", _cellDimStyle);
 
                 DrawRounded(new Rect(barX, curY + 10f, barW, 10f), DividerColor);
                 if (pos.Count > 0)
@@ -120,14 +126,14 @@ internal static partial class Overlay
                 var statText = pos.Count > 0
                     ? $"CA {FormatOneDecimal(pos.AverageCa)} · PA {FormatOneDecimal(pos.AveragePa)}"
                     : "—";
-                GUI.Label(new Rect(innerW - statsW - 6f, curY, statsW, 30f), statText, _hintStyle);
+                Gui.Label(new Rect(innerW - statsW - 6f, curY, statsW, 30f), statText, _hintStyle);
                 curY += 32f;
             }
             curY += 10f;
 
             // Section: Age buckets
             DrawRounded(new Rect(0f, curY, innerW, 28f), RaisedColor);
-            GUI.Label(new Rect(8f, curY, innerW - 16f, 28f), "年龄结构", _headerStyle);
+            Gui.Label(new Rect(8f, curY, innerW - 16f, 28f), "年龄结构", _headerStyle);
             curY += 32f;
 
             var maxAgeCount = Math.Max(1, summary.AgeBuckets.Max(b => b.Count));
@@ -143,8 +149,8 @@ internal static partial class Overlay
                 var barX = labelW + countW + 8f;
                 var barW = Mathf.Max(20f, innerW - barX - statsW - 10f);
 
-                GUI.Label(new Rect(8f, curY, labelW, 28f), bucket.Label, _cellStyle);
-                GUI.Label(new Rect(labelW, curY, countW, 28f), $"{bucket.Count} 人", _cellDimStyle);
+                Gui.Label(new Rect(8f, curY, labelW, 28f), bucket.Label, _cellStyle);
+                Gui.Label(new Rect(labelW, curY, countW, 28f), $"{bucket.Count} 人", _cellDimStyle);
 
                 DrawRounded(new Rect(barX, curY + 9f, barW, 10f), DividerColor);
                 if (bucket.Count > 0)
@@ -156,20 +162,20 @@ internal static partial class Overlay
                 var statText = bucket.Count > 0
                     ? $"CA {FormatOneDecimal(bucket.AverageCa)} · PA {FormatOneDecimal(bucket.AveragePa)}"
                     : "—";
-                GUI.Label(new Rect(innerW - statsW - 6f, curY, statsW, 28f), statText, _hintStyle);
+                Gui.Label(new Rect(innerW - statsW - 6f, curY, statsW, 28f), statText, _hintStyle);
                 curY += 30f;
             }
             curY += 10f;
 
             // Section: Top Upside (PA - CA)
             DrawRounded(new Rect(0f, curY, innerW, 28f), RaisedColor);
-            GUI.Label(new Rect(8f, curY, innerW * 0.5f, 28f), "潜力余量榜 (PA - CA)", _headerStyle);
-            GUI.Label(new Rect(innerW * 0.5f, curY, innerW * 0.5f - 8f, 28f), "点击姓名进入球员页面", _hintStyle);
+            Gui.Label(new Rect(8f, curY, innerW * 0.5f, 28f), "潜力余量榜 (PA - CA)", _headerStyle);
+            Gui.Label(new Rect(innerW * 0.5f, curY, innerW * 0.5f - 8f, 28f), "点击姓名进入球员页面", _hintStyle);
             curY += 32f;
 
             if (summary.TopUpside.Count == 0)
             {
-                GUI.Label(new Rect(8f, curY, innerW - 16f, 28f), "当前缺少同时具备 CA 和 PA 的球员数据", _cellDimStyle);
+                Gui.Label(new Rect(8f, curY, innerW - 16f, 28f), "当前缺少同时具备 CA 和 PA 的球员数据", _cellDimStyle);
             }
             else
             {
@@ -193,26 +199,26 @@ internal static partial class Overlay
                     var posW = innerW >= 480f ? 52f : 0f;
                     var nameW = Mathf.Max(40f, innerW - rankW - gapW - pctW - posW - 16f);
 
-                    GUI.Label(new Rect(4f, curY, rankW, RowHeight), (i + 1).ToString(CultureInfo.InvariantCulture),
+                    Gui.Label(new Rect(4f, curY, rankW, RowHeight), (i + 1).ToString(CultureInfo.InvariantCulture),
                         i < 3 ? _accentStyle : _cellCenterStyle);
-                    GUI.Label(new Rect(rankW + 4f, curY, nameW, RowHeight), entry.Player.Name,
+                    Gui.Label(new Rect(rankW + 4f, curY, nameW, RowHeight), entry.Player.Name,
                         isHover ? _playerNameHoverStyle : _playerNameStyle);
                     var xCursor = rankW + nameW + 4f;
                     if (posW > 0f)
                     {
-                        GUI.Label(new Rect(xCursor, curY, posW, RowHeight), entry.Player.Position, _cellDimStyle);
+                        Gui.Label(new Rect(xCursor, curY, posW, RowHeight), entry.Player.Position, _cellDimStyle);
                         xCursor += posW;
                     }
-                    var prefix = entry.CaIsPredicted || !entry.PaIsReal ? "~" : "";
+                    var prefix = ShowEstimateMarker && (entry.CaIsPredicted || !entry.PaIsReal) ? "~" : "";
                     var gapText = prefix + (entry.Gap > 0 ? "+" : "") + entry.Gap.ToString(CultureInfo.InvariantCulture);
-                    GUI.Label(new Rect(xCursor, curY, gapW, RowHeight), gapText, entry.Gap > 0 ? _accentStyle : _valueStyle);
-                    GUI.Label(new Rect(xCursor + gapW, curY, pctW, RowHeight),
+                    Gui.Label(new Rect(xCursor, curY, gapW, RowHeight), gapText, entry.Gap > 0 ? _accentStyle : _valueStyle);
+                    Gui.Label(new Rect(xCursor + gapW, curY, pctW, RowHeight),
                         entry.CompletionPercent.ToString("0.#", CultureInfo.InvariantCulture) + "%", _cellDimStyle);
                     curY += RowHeight;
                 }
             }
         }
-        finally { GUI.EndClip(); }
+        finally { Gui.EndClip(); }
 
         pendingAction?.Invoke();
         if (e?.type == EventType.MouseUp && e.button == 0)
@@ -237,14 +243,14 @@ internal static partial class Overlay
     {
         DrawRounded(rect, SurfaceColor);
         DrawRect(new Rect(rect.x, rect.y, 3f, rect.height), valueColor);
-        GUI.Label(new Rect(rect.x + 10f, rect.y + 4f, rect.width - 14f, 16f), title, _mutedStyle);
+        Gui.Label(new Rect(rect.x + 10f, rect.y + 4f, rect.width - 14f, 16f), title, _mutedStyle);
         var prev = _valueStyle.normal.textColor;
         _valueStyle.normal.textColor = valueColor;
         _valueStyle.alignment = TextAnchor.MiddleLeft;
-        GUI.Label(new Rect(rect.x + 10f, rect.y + 20f, rect.width - 14f, 20f), value, _valueStyle);
+        Gui.Label(new Rect(rect.x + 10f, rect.y + 20f, rect.width - 14f, 20f), value, _valueStyle);
         _valueStyle.normal.textColor = prev;
         _valueStyle.alignment = TextAnchor.MiddleCenter;
-        GUI.Label(new Rect(rect.x + 10f, rect.y + 40f, rect.width - 14f, 16f), sub, _cellDimStyle);
+        Gui.Label(new Rect(rect.x + 10f, rect.y + 40f, rect.width - 14f, 16f), sub, _cellDimStyle);
     }
 
     private static bool HandleOverviewClick(Rect clipRect, Rect localRect, string id, bool enabled,
@@ -252,7 +258,7 @@ internal static partial class Overlay
     {
         var e = Event.current;
         if (e is null || !enabled) return false;
-        var localMouse = e.mousePosition;
+        var localMouse = MousePos(e);
         var inside = localRect.Contains(localMouse);
         if (!inside) return false;
         hoveredKey = id;
