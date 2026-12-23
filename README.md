@@ -25,7 +25,7 @@
 7. 在搜索框输入关键词，按回车、Esc 或点击框外结束输入。筛选按钮可反复点击切换条件，点击「重置」清除筛选。
 8. 点击两名球员旁的「对比」，再打开顶部「对比 2/2」。可返回列表调整选择，或在对比页清空。近 6 个月成长以该范围内最早的已保存记录为基线。
 
-项目此前记录的验证环境为 Windows x64、FM27 27.2.1 和 BepInEx 6 be.788。当前版本的核心逻辑（CA 经验公式预测、档案、成长历史、搜索等）已通过离线单元测试，但存档事件挂接、自动档案切换以及胶囊入口和新版面板尚未在实际游戏中完整验证，其他游戏版本的兼容性也未确认。
+验证环境为 Windows x64、FM27 27.2.1 和 BepInEx 6 be.788。已在实际游戏中验证：三个存档事件挂接、自动档案识别与文件哈希绑定、胶囊入口与面板开关、PA/CA 榜、总览、手动保存快照写入生涯目录、双人对比、走势单期提示、搜索与筛选、点击球员跳转球员页，以及点击/按键屏蔽。多期成长榜与折线图连线（需至少两期不同日期的快照）、新建/另存为分支和旧数据导入尚未实测，其他游戏版本的兼容性未确认。
 
 ## 输出文件
 
@@ -97,7 +97,7 @@ dotnet test .\tests\Fm27YouthTracker.Core.Tests\Fm27YouthTracker.Core.Tests.cspr
 dotnet build .\src\Fm27YouthTracker.Plugin\Fm27YouthTracker.Plugin.csproj -c Release "-p:BepInExDir=$bepInExDir"
 ```
 
-构建产物位于 `src/Fm27YouthTracker.Plugin/bin/Release/net6.0/`。也可在默认 BepInEx 路径已配置的情况下运行 `./tools/build.ps1`，将插件文件整理到 `out/Fm27YouthTracker/`。
+构建产物位于 `src/Fm27YouthTracker.Plugin/bin/Release/net6.0/`。也可在默认 BepInEx 路径已配置的情况下运行 `./tools/build.ps1`：它会先清空并重建 `out/Fm27YouthTracker/`，避免混入旧 DLL。加 `-DeployToGame` 参数会在构建后直接复制到游戏 `BepInEx/plugins/Fm27YouthTracker/` 并逐个校验 MD5（游戏运行中文件可能被锁定，部署前请先关闭游戏）。
 
 ## 项目结构
 

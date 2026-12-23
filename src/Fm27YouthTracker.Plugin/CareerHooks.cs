@@ -45,16 +45,26 @@ internal static class CareerHooks
 
     private static void LoadPrefix(Record __0)
     {
-        try { _loading?.Invoke(ReadFileIdentifier(__0)); }
-        catch (Exception ex) { PluginLog.Warn($"读取载入档案标识失败：{ex.Message}"); _loading?.Invoke(null); }
+        string? file = null;
+        try { file = ReadFileIdentifier(__0); }
+        catch (Exception ex) { PluginLog.Warn($"读取载入档案标识失败：{ex.Message}"); }
+        SafeInvoke(() => _loading?.Invoke(file), "载入回调");
     }
 
-    private static void NewPrefix() => _creating?.Invoke();
+    private static void NewPrefix() => SafeInvoke(() => _creating?.Invoke(), "新建回调");
 
     private static void SavePostfix(Record __0)
     {
-        try { _saving?.Invoke(ReadFileIdentifier(__0)); }
+        string? file = null;
+        try { file = ReadFileIdentifier(__0); }
         catch (Exception ex) { PluginLog.Warn($"读取保存档案标识失败：{ex.Message}"); }
+        SafeInvoke(() => _saving?.Invoke(file), "保存回调");
+    }
+
+    private static void SafeInvoke(Action action, string label)
+    {
+        try { action(); }
+        catch (Exception ex) { PluginLog.Error($"CareerHooks {label}执行失败", ex); }
     }
 
     private static string? ReadFileIdentifier(Record? record)

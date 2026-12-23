@@ -116,6 +116,8 @@ internal static partial class Overlay
     private static Texture2D? _ballHoverTex;
     private static Texture2D? _ballActiveTex;
     private static Texture2D? _dotTex;
+    private static GUIStyle? _dotStyle;
+    private static int _onGuiErrorCount;
     private static GUIStyle? _ballHoverStyle;
     private static GUIStyle? _ballBadgeStyle;
     private static GUIStyle? _ballKeyStyle;
@@ -831,10 +833,10 @@ internal static partial class Overlay
         }
         catch (Exception ex)
         {
-            if (!_errorLogged)
+            if (_onGuiErrorCount < 10)
             {
-                _errorLogged = true;
-                PluginLog.Error("Overlay: OnGUI 异常", ex);
+                _onGuiErrorCount++;
+                PluginLog.Error($"Overlay: OnGUI 异常 #{_onGuiErrorCount}", ex);
             }
         }
     }
@@ -873,6 +875,8 @@ internal static partial class Overlay
         _ballHoverTex = MakeCapsuleTexture(96, 32, new Color(0.082f, 0.145f, 0.192f, 0.98f), AccentColor, 1.4f);
         _ballActiveTex = MakeCapsuleTexture(96, 32, new Color(0.043f, 0.220f, 0.208f, 0.98f), new Color(0.45f, 0.94f, 0.84f, 1f), 1.5f);
         _dotTex = MakeCircleTexture(16, Color.white, Color.white);
+        _dotStyle = MakeBoxStyle(_dotTex);
+        _dotStyle.border = new RectOffset { left = 6, right = 6, top = 6, bottom = 6 };
 
         _font = CreateFont();
         _titleStyle = MakeLabelStyle(22, FontStyle.Bold, TextColor, TextAnchor.MiddleLeft);
@@ -1188,13 +1192,13 @@ internal static partial class Overlay
         var count = reading?.Players.Count ?? 0;
 
         // Status indicator dot on the left
-        if (_dotTex is not null)
+        if (_dotStyle is not null)
         {
             var dotColor = _open ? new Color(0.55f, 0.98f, 0.87f, 1f) :
                 count > 0 ? AccentColor : MutedColor;
-            GUI.color = dotColor;
-            GUI.DrawTexture(new Rect(rect.x + 12f, rect.y + (rect.height - 8f) * 0.5f, 8f, 8f), _dotTex);
-            GUI.color = Color.white;
+            GUI.backgroundColor = dotColor;
+            GUI.Box(new Rect(rect.x + 12f, rect.y + (rect.height - 8f) * 0.5f, 8f, 8f), GUIContent.none, _dotStyle);
+            GUI.backgroundColor = Color.white;
         }
 
         // Primary label

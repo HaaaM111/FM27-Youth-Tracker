@@ -27,7 +27,14 @@ public sealed class Plugin : BasePlugin
         if (probeEnabled)
             Probe.Configure(outputDir);
         var service = new SnapshotService(config, new GameBridge());
-        CareerHooks.Install(service.QueueCareerLoad, service.QueueNewCareer, service.CareerSaved);
+        try
+        {
+            CareerHooks.Install(service.QueueCareerLoad, service.QueueNewCareer, service.CareerSaved);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error("CareerHooks 初始化失败，档案将使用安全回退", ex);
+        }
         var uiEnabled = config.UiEnabled.Value;
         Action frameTick = () =>
         {
