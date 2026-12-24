@@ -18,12 +18,14 @@ public sealed record YouthSquadReading(
 
 /// <summary>
 /// Read-only gateway to the running save (manager club -> youth squads -> players).
-/// The only module allowed to touch game internals; never calls setters or writes game data.
+/// The only module allowed to touch game internals; never calls setters on game data.
+/// Synthetic slots only hold copied references for reading and are removed when the bridge is disposed.
 /// </summary>
-public sealed class GameBridge
+public sealed class GameBridge : IDisposable
 {
     private const string DatePath = "game.CurrentGameDate";
-    private const string SyntheticPathPrefix = "fm27yt/read/";
+    private const string SyntheticSlotPrefix = "fm27yt/read/s";
+    private const string ClubLoanPlayersPath = "game.GameCurrentManager.Club.PlayersOutOnLoan";
 
     private static readonly string[] TeamPlayerPaths =
     {
@@ -31,17 +33,16 @@ public sealed class GameBridge
         "game.GameCurrentManager.Club.SecondHighestLevelYouthTeam.Players",
     };
 
-    private static readonly string[] PlayerProps =
+    private static readonly string[] TeamLoanPlayerPaths =
+    {
+        "game.GameCurrentManager.Club.HighestLevelYouthTeam.PlayersOutOnLoan",
+        "game.GameCurrentManager.Club.SecondHighestLevelYouthTeam.PlayersOutOnLoan",
+    };
+
+    private static readonly string[] SlotBoundProps =
     {
         "UniqueId", "Name", "DateOfBirth", "Age",
-        "BestPositionMask", "BestPositionShortString",
-        "PlayerCurrentAbility", "PlayerPotentialAbility", "PerceivedPotentialAbility",
-        "CurrentAbility", "PotentialAbility",
-        "CurrentAbilityScore", "PotentialAbilityScore",
-        "DebugCurrentAbility", "DebugPotentialAbility",
-        "PlayerCurrentAbilityValue", "PlayerPotentialAbilityValue",
-        "CurrentAbilityStarRange", "PotentialAbilityStarRange",
-        "DebugStaffOpinionOfCA", "DebugStaffOpinionOfPA",
+        "BestPositionMask", "BestPositionShortString", "PerceivedPotentialAbility",
     };
 
     private static readonly string[] CaPropCandidates =
@@ -56,80 +57,37 @@ public sealed class GameBridge
         "DebugPotentialAbility", "PlayerPotentialAbilityValue", "DebugStaffOpinionOfPA",
     };
 
-    private static readonly Dictionary<string, string> PositionLabels = new(StringComparer.Ordinal)
+    private sealed class PlayerSlot
     {
-        ["门将"] = "GK",
-        ["中后卫"] = "DC",
-        ["清道夫"] = "SW",
-        ["左后卫"] = "DL",
-        ["右后卫"] = "DR",
-        ["左翼卫"] = "WBL",
-        ["右翼卫"] = "WBR",
-        ["后腰"] = "DM",
-        ["中场 (中)"] = "MC",
-        ["中场 (左)"] = "ML",
-        ["中场 (右)"] = "MR",
-        ["攻击型中场 (中)"] = "AMC",
-        ["攻击型中场 (左)"] = "AML",
-        ["攻击型中场 (右)"] = "AMR",
-        ["前腰"] = "AMC",
-        ["前腰 (中)"] = "AMC",
-        ["前腰 (左)"] = "AML",
-        ["前腰 (右)"] = "AMR",
-        ["后卫 (中)"] = "DC",
-        ["后卫 (左)"] = "DL",
-        ["后卫 (右)"] = "DR",
-        ["前锋"] = "ST",
-        ["前锋 (中)"] = "ST",
-        ["中锋"] = "ST",
-        // Compact multi-side forms the game emits for two-footed / two-sided players.
-        ["右左"] = "DR",
-        ["左右"] = "DL",
-        ["中左"] = "DC",
-        ["中右"] = "DC",
-        ["左中"] = "DL",
-        ["右中"] = "DR",
-        ["左"] = "DL",
-        ["右"] = "DR",
-        ["中"] = "DC",
-        // English shorthands.
-        ["AM (C)"] = "AMC",
-        ["AM (L)"] = "AML",
-        ["AM (R)"] = "AMR",
-        ["M (C)"] = "MC",
-        ["M (L)"] = "ML",
-        ["M (R)"] = "MR",
-        ["D (C)"] = "DC",
-        ["D (L)"] = "DL",
-        ["D (R)"] = "DR",
-        ["WB (L)"] = "WBL",
-        ["WB (R)"] = "WBR",
-        ["ST (C)"] = "ST",
-    };
+        public string Path = "";
+        public Bindings.Key RootKey;
+        public bool RootCreated;
+        public readonly Dictionary<string, TypedValue> Values = new(StringComparer.Ordinal);
+        public readonly HashSet<string> BoundPaths = new(StringComparer.Ordinal);
+        public readonly List<Bindings.Key> ChildKeys = new();
+        public readonly List<object> KeepAlive = new();
+    }
 
-    private static readonly HashSet<string> PositionAbbreviations = new(StringComparer.Ordinal)
-    {
-        "GK", "DC", "SW", "DL", "DR", "WBL", "WBR", "DM", "MC", "ML", "MR",
-        "AMC", "AML", "AMR", "ST",
-    };
+    private static readonly Dictionary<string, Il2CppStructArray<char>> SpanArrays = new(StringComparer.Ordinal);
 
-    private static readonly string[] PositionLabelKeysByLength =
-        PositionLabels.Keys.OrderByDescending(k => k.Length).ThenBy(k => k, StringComparer.Ordinal).ToArray();
-
-    private static readonly char[] PositionSeparators = { '/', ',', ';', '|', '+', '&', ' ' };
-
-    private readonly List<object> _rootKeep = new();
+    private Bindings? _bindings;
+    private bool _disposed;
     private bool _playersUnavailableLogged;
     private readonly Dictionary<string, List<TypedValue>> _playersCache = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _capturedLists = new(StringComparer.Ordinal);
     private Dictionary<long, TypedValue> _playerReferences = new();
     private readonly HashSet<string> _playerListsBound = new(StringComparer.Ordinal);
-    private int _synthSeq;
+    private readonly List<Bindings.Key> _rootKeys = new();
+    private readonly List<PlayerSlot> _slots = new();
+    private readonly List<object> _rootKeep = new();
     private bool _rootBound;
     private bool _unavailableLogged;
     private bool _errorLogged;
     private bool _firstPlayerLogged;
     private bool _firstAttrLogged;
     private bool _caMissingLogged;
+    private bool _starRangeLogged;
+    private bool _loanSummaryLogged;
     private int _realCaSeen;
     private int _realPaSeen;
     private int _failRoot;
@@ -137,11 +95,15 @@ public sealed class GameBridge
     private int _failEx;
     private readonly HashSet<string> _unknownPositions = new(StringComparer.Ordinal);
 
-    public bool TryGetPlayerReference(long uid, out TypedValue? reference) =>
-        _playerReferences.TryGetValue(uid, out reference);
+    public bool TryGetPlayerReference(long uid, out TypedValue? reference)
+    {
+        reference = null;
+        return !_disposed && _playerReferences.TryGetValue(uid, out reference);
+    }
 
     public DateOnly? TryReadGameDate()
     {
+        if (_disposed) return null;
         var b = FindBindings();
         if (b is null)
         {
@@ -154,6 +116,7 @@ public sealed class GameBridge
 
     public YouthSquadReading? TryRead(int maxAge, bool includeLoanedOut)
     {
+        if (_disposed) return null;
         var b = FindBindings();
         if (b is null)
         {
@@ -177,6 +140,8 @@ public sealed class GameBridge
         var failed = 0;
         var listed = 0;
         var missingLists = 0;
+        var slotCursor = 0;
+
         foreach (var playerPath in TeamPlayerPaths)
         {
             var list = ReadPlayersList(b, playerPath);
@@ -197,40 +162,56 @@ public sealed class GameBridge
                 try { Probe.RunAbilityProbe(b, list[0], playerPath); }
                 catch { }
             }
-            for (var i = 0; i < list.Count; i++)
+            foreach (var item in list)
             {
-                var item = list[i];
-                if (item is null)
-                {
-                    failed++;
-                    continue;
-                }
-                PlayerRecord? rec;
-                try { rec = ReadPlayer(b, item, date.Value); }
-                catch (Exception ex)
-                {
-                    LogErrorOnce("读取球员失败", ex);
-                    failed++;
-                    continue;
-                }
-                if (rec is null)
-                {
-                    failed++;
-                    continue;
-                }
-                if (maxAge > 0 && rec.Age > maxAge)
-                {
-                    skippedAge++;
-                    continue;
-                }
-                if (!seen.Add(rec.Uid))
-                    continue;
-                players.Add(rec);
-                playerReferences[rec.Uid] = item;
+                ProcessItem(b, item, date.Value, maxAge, seen, players, playerReferences,
+                    ref slotCursor, ref failed, ref skippedAge);
             }
         }
 
-        if (missingLists > 0 || (listed > 0 && players.Count * 2 < listed))
+        var mainResolved = players.Count;
+        var loanListed = 0;
+        var loanAdded = 0;
+        if (includeLoanedOut)
+        {
+            foreach (var loanPath in TeamLoanPlayerPaths)
+            {
+                var loanList = ReadPlayersList(b, loanPath);
+                if (loanList is null || loanList.Count == 0)
+                    continue;
+                loanListed += loanList.Count;
+                foreach (var item in loanList)
+                {
+                    if (item is null) continue;
+                    var before = players.Count;
+                    ProcessItem(b, item, date.Value, maxAge, seen, players, playerReferences,
+                        ref slotCursor, ref failed, ref skippedAge);
+                    loanAdded += players.Count - before;
+                }
+            }
+            if (loanListed == 0)
+            {
+                var clubLoanList = ReadPlayersList(b, ClubLoanPlayersPath);
+                if (clubLoanList is not null && clubLoanList.Count > 0)
+                {
+                    foreach (var item in clubLoanList)
+                    {
+                        if (item is null) continue;
+                        var before = players.Count;
+                        ProcessItem(b, item, date.Value, maxAge, seen, players, playerReferences,
+                            ref slotCursor, ref failed, ref skippedAge);
+                        loanAdded += players.Count - before;
+                    }
+                }
+            }
+            if (!_loanSummaryLogged)
+            {
+                _loanSummaryLogged = true;
+                PluginLog.Info($"GameBridge: 外租名单读取 loanListed={loanListed} 新增球员={loanAdded}（含 MaxAge 过滤）");
+            }
+        }
+
+        if (missingLists > 0 || (listed > 0 && mainResolved * 2 < listed))
         {
             PluginLog.Warn(
                 $"GameBridge: 球员数据尚未就绪，本次跳过（已解析 {players.Count}/{listed}，失败 {failed}，超龄 {skippedAge}，" +
@@ -254,9 +235,87 @@ public sealed class GameBridge
         PluginLog.Info(
             $"GameBridge: date={date.Value:yyyy-MM-dd} season={SnapshotPolicy.FormatSeason(date.Value)} " +
             $"players={players.Count} skippedAge={skippedAge} includeLoanedOut={includeLoanedOut} " +
-            $"realCa={_realCaSeen} realPa={_realPaSeen} predictedCa={players.Count(p => p.PredictedCa > 0)}");
+            $"realCa={_realCaSeen} realPa={_realPaSeen} predictedCa={players.Count(p => p.PredictedCa > 0)} slots={_slots.Count}");
         return new YouthSquadReading(
             date.Value, SnapshotPolicy.FormatSeason(date.Value), players, realCaAvailable, realPaAvailable);
+    }
+
+    private void ProcessItem(Bindings b, TypedValue? item, DateOnly gameDate, int maxAge,
+        HashSet<long> seen, List<PlayerRecord> players, Dictionary<long, TypedValue> playerReferences,
+        ref int slotCursor, ref int failed, ref int skippedAge)
+    {
+        if (item is null)
+        {
+            failed++;
+            return;
+        }
+
+        var slotIndex = slotCursor++;
+        PlayerRecord? rec;
+        try
+        {
+            var slot = GetOrCreateSlot(b, slotIndex);
+            rec = ReadPlayer(b, slot, item, gameDate);
+        }
+        catch (Exception ex)
+        {
+            LogErrorOnce("读取球员失败", ex);
+            failed++;
+            return;
+        }
+        if (rec is null)
+        {
+            failed++;
+            return;
+        }
+        if (maxAge > 0 && rec.Age > maxAge)
+        {
+            skippedAge++;
+            return;
+        }
+        if (!seen.Add(rec.Uid))
+            return;
+        players.Add(rec);
+        try { playerReferences[rec.Uid] = TypedValue.CreateCopyFrom(item); }
+        catch { playerReferences[rec.Uid] = item; }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        var b = _bindings;
+        if (b is not null)
+        {
+            foreach (var slot in _slots)
+            {
+                for (var i = slot.ChildKeys.Count - 1; i >= 0; i--)
+                {
+                    try { var key = slot.ChildKeys[i]; b.Remove(ref key); } catch { }
+                }
+                if (slot.RootCreated)
+                {
+                    try { var rk = slot.RootKey; b.Remove(ref rk); } catch { }
+                }
+            }
+            for (var i = _rootKeys.Count - 1; i >= 0; i--)
+            {
+                try { var key = _rootKeys[i]; b.Remove(ref key); } catch { }
+            }
+        }
+        foreach (var slot in _slots)
+        {
+            slot.ChildKeys.Clear();
+            slot.KeepAlive.Clear();
+            slot.Values.Clear();
+        }
+        _rootKeys.Clear();
+        _rootKeep.Clear();
+        _slots.Clear();
+        _playersCache.Clear();
+        _capturedLists.Clear();
+        _playerListsBound.Clear();
+        _playerReferences.Clear();
     }
 
     private static Bindings? FindBindings()
@@ -278,6 +337,7 @@ public sealed class GameBridge
 
     private void EnsureRootBindings(Bindings b)
     {
+        _bindings = b;
         if (_rootBound)
             return;
         _rootBound = true;
@@ -294,7 +354,7 @@ public sealed class GameBridge
             _rootKeep.Add(cb);
             var span = ToSpan(path);
             var key = b.Bind(ref span, b, cb);
-            _rootKeep.Add(key);
+            _rootKeys.Add(key);
         }
         catch (Exception ex)
         {
@@ -322,11 +382,11 @@ public sealed class GameBridge
 
     private List<TypedValue>? ReadPlayersList(Bindings b, string rootPath)
     {
-        if (_playersCache.TryGetValue(rootPath, out var cached) && cached.Count > 0)
+        if (_capturedLists.Contains(rootPath) && _playersCache.TryGetValue(rootPath, out var cached))
             return cached;
         if (_playerListsBound.Add(rootPath))
-            BindPlayersList(b, rootPath, rootPath);
-        if (_playersCache.TryGetValue(rootPath, out var captured) && captured.Count > 0)
+            BindPlayersList(b, rootPath);
+        if (_capturedLists.Contains(rootPath) && _playersCache.TryGetValue(rootPath, out var captured))
             return captured;
         try
         {
@@ -347,7 +407,7 @@ public sealed class GameBridge
         }
     }
 
-    private void BindPlayersList(Bindings b, string rootPath, string bindPath)
+    private void BindPlayersList(Bindings b, string rootPath)
     {
         try
         {
@@ -359,19 +419,20 @@ public sealed class GameBridge
                     if (list is null)
                         return;
                     _playersCache[rootPath] = CopyItems(list);
+                    _capturedLists.Add(rootPath);
                 }
                 catch { }
             };
             Bindings.ValueChangedCallback listCb = listAct;
             _rootKeep.Add(listAct);
             _rootKeep.Add(listCb);
-            var span = ToSpan(bindPath);
+            var span = ToSpan(rootPath);
             var key = b.Bind(ref span, b, listCb);
-            _rootKeep.Add(key);
+            _rootKeys.Add(key);
         }
         catch (Exception ex)
         {
-            LogErrorOnce("绑定球队球员列表失败: " + bindPath, ex);
+            LogErrorOnce("绑定球队球员列表失败: " + rootPath, ex);
         }
     }
 
@@ -400,88 +461,143 @@ public sealed class GameBridge
         catch { return null; }
     }
 
-    private PlayerRecord? ReadPlayer(Bindings b, TypedValue item, DateOnly gameDate)
+    private PlayerSlot GetOrCreateSlot(Bindings b, int index)
     {
-        var copy = TypedValue.CreateCopyFrom(item);
-        var sp = ToSpan(SyntheticPathPrefix + (++_synthSeq));
-        Bindings.Key root;
+        while (_slots.Count <= index)
+        {
+            var slot = new PlayerSlot { Path = SyntheticSlotPrefix + _slots.Count };
+            _slots.Add(slot);
+        }
+        var result = _slots[index];
+        if (!result.RootCreated)
+        {
+            var pathSpan = ToSpan(result.Path);
+            result.RootKey = b.Create(ref pathSpan, Bindings.NodeFlags.Temporary);
+            result.RootCreated = result.RootKey.IsValid();
+        }
+        return result;
+    }
+
+    private void BindSlotPath(Bindings b, PlayerSlot slot, string relPath)
+    {
+        if (slot.BoundPaths.Contains(relPath))
+            return;
+        slot.BoundPaths.Add(relPath);
         try
         {
-            root = b.Set(ref sp, copy, Bindings.NodeFlags.Temporary, Bindings.SetFlags.UpdateHandler);
+            var pathKey = relPath;
+            Action<Bindings.Key, TypedValue> act = (k, v) =>
+            {
+                if (v is not null)
+                    slot.Values[pathKey] = SafeCopy(v);
+            };
+            Bindings.ValueChangedCallback cb = act;
+            slot.KeepAlive.Add(act);
+            slot.KeepAlive.Add(cb);
+            var r = slot.RootKey;
+            var rel = ToSpan(relPath);
+            var key = b.Bind(ref r, ref rel, b, cb);
+            slot.ChildKeys.Add(key);
+            if (!slot.Values.ContainsKey(relPath))
+            {
+                try
+                {
+                    var tv = b.Get(ref key);
+                    if (tv is not null)
+                        slot.Values[relPath] = SafeCopy(tv);
+                }
+                catch { }
+            }
+        }
+        catch (Exception ex)
+        {
+            LogErrorOnce("绑定球员属性失败: " + relPath, ex);
+        }
+    }
+
+    private static TypedValue SafeCopy(TypedValue v)
+    {
+        try { return TypedValue.CreateCopyFrom(v) ?? v; }
+        catch { return v; }
+    }
+
+    private static TypedValue? GetDirect(Bindings b, PlayerSlot slot, string relPath)
+    {
+        try
+        {
+            if (slot.Values.TryGetValue(relPath, out var cached) && cached is not null)
+                return cached;
+            var r = slot.RootKey;
+            var rel = ToSpan(relPath);
+            var tv = b.Get(ref r, ref rel);
+            if (tv is not null)
+                slot.Values[relPath] = SafeCopy(tv);
+            return tv;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private PlayerRecord? ReadPlayer(Bindings b, PlayerSlot slot, TypedValue item, DateOnly gameDate)
+    {
+        foreach (var prop in SlotBoundProps)
+            BindSlotPath(b, slot, prop);
+
+        slot.Values.Clear();
+        try
+        {
+            b.Set(ref slot.RootKey, item, Bindings.SetFlags.UpdateHandler | Bindings.SetFlags.ForceUpdateValue);
         }
         catch (Exception ex)
         {
             _failEx++;
-            LogErrorOnce("创建临时绑定节点失败", ex);
+            LogErrorOnce("更新临时槽位绑定节点失败", ex);
             return null;
         }
-        if (!root.IsValid())
+        if (!slot.RootKey.IsValid())
         {
+            slot.RootCreated = false;
             _failRoot++;
             return null;
         }
 
-        var values = new Dictionary<string, TypedValue>(StringComparer.Ordinal);
-        var keep = new List<object>();
-        _rootKeep.Add(root);
-        foreach (var prop in PlayerProps)
-        {
-            try
-            {
-                var propName = prop;
-                Action<Bindings.Key, TypedValue> act = (k, v) =>
-                {
-                    if (v is not null)
-                        values[propName] = v;
-                };
-                Bindings.ValueChangedCallback cb = act;
-                keep.Add(act);
-                keep.Add(cb);
-                var r = root;
-                var rel = ToSpan(prop);
-                var key = b.Bind(ref r, ref rel, b, cb);
-                keep.Add(key);
-                if (!values.ContainsKey(prop))
-                {
-                    try
-                    {
-                        var tv = b.Get(ref key);
-                        if (tv is not null)
-                            values[prop] = tv;
-                    }
-                    catch { }
-                }
-            }
-            catch { }
-        }
-        _rootKeep.AddRange(keep);
+        foreach (var prop in SlotBoundProps)
+            GetDirect(b, slot, prop);
 
-        var uid = TryGetInt(values, "UniqueId") ?? 0;
+        var uid = TryGetInt(slot.Values, "UniqueId") ?? 0;
         if (uid == 0)
         {
             _failUid++;
             return null;
         }
 
-        var name = DecodeDisplayString(TryGetString(values, "Name")) ?? "";
-        var dob = TryGetDate(values, "DateOfBirth");
-        var ageProp = TryGetInt(values, "Age");
+        var name = DecodeDisplayString(TryGetString(slot.Values, "Name")) ?? "";
+        var dob = TryGetDate(slot.Values, "DateOfBirth");
+        var ageProp = TryGetInt(slot.Values, "Age");
         var age = dob.HasValue ? CalculateAge(dob.Value, gameDate) : (ageProp ?? 0);
 
-        var shortPos = DecodeDisplayString(TryGetString(values, "BestPositionShortString"));
-        var mask = TryGetInt(values, "BestPositionMask") ?? 0;
-        var position = ResolvePosition(shortPos, mask);
+        var shortPos = DecodeDisplayString(TryGetString(slot.Values, "BestPositionShortString"));
+        var mask = TryGetInt(slot.Values, "BestPositionMask") ?? 0;
+        if (!string.IsNullOrEmpty(shortPos) &&
+            !PositionParser.TryResolveText(PositionParser.NormalizeText(shortPos), out _) &&
+            _unknownPositions.Add(PositionParser.NormalizeText(shortPos)))
+        {
+            PluginLog.Warn($"GameBridge: 未知位置文本 '{PositionParser.NormalizeText(shortPos)}'，将回退到位掩码。");
+        }
+        var position = PositionParser.Resolve(shortPos, mask);
 
-        var attributes = ReadAttributes(b, root, position);
+        var attributes = ReadAttributes(b, slot, position);
         var predictedCa = CaPredictor.Predict(position, attributes);
 
-        var realCa = FirstInt(values, CaPropCandidates, out var caProp);
-        var realPa = FirstInt(values, PaPropCandidates, out var paProp);
-        var perceivedPa = TryGetInt(values, "PerceivedPotentialAbility") ?? 0;
-        TryGetRange(values.GetValueOrDefault("CurrentAbilityStarRange"), out var caStarMin, out var caStarMax);
-        TryGetRange(values.GetValueOrDefault("PotentialAbilityStarRange"), out var paStarMin, out var paStarMax);
-        var debugCa = TryGetInt(values, "DebugStaffOpinionOfCA");
-        var debugPa = TryGetInt(values, "DebugStaffOpinionOfPA");
+        var realCa = FirstInt(slot.Values, CaPropCandidates, k => GetDirect(b, slot, k), out var caProp);
+        var realPa = FirstInt(slot.Values, PaPropCandidates, k => GetDirect(b, slot, k), out var paProp);
+        var perceivedPa = TryGetInt(slot.Values, "PerceivedPotentialAbility") ?? 0;
+        TryGetRange(GetDirect(b, slot, "CurrentAbilityStarRange"), out var caStarMin, out var caStarMax, ref _starRangeLogged);
+        TryGetRange(GetDirect(b, slot, "PotentialAbilityStarRange"), out var paStarMin, out var paStarMax, ref _starRangeLogged);
+        var debugCa = TryGetIntNullable(GetDirect(b, slot, "DebugStaffOpinionOfCA"));
+        var debugPa = TryGetIntNullable(GetDirect(b, slot, "DebugStaffOpinionOfPA"));
         if (realCa is > 0)
             _realCaSeen++;
         if (realPa is > 0)
@@ -521,168 +637,54 @@ public sealed class GameBridge
             Pa = pa,
             PredictedCa = predictedCa,
             PaIsReal = realPa is > 0,
+            CaStarMin = caStarMin >= 0 ? caStarMin : null,
+            CaStarMax = caStarMax >= 0 ? caStarMax : null,
             Attributes = attributes,
         };
     }
 
-    private Dictionary<string, int> ReadAttributes(Bindings b, Bindings.Key root, string position)
+    private Dictionary<string, int> ReadAttributes(Bindings b, PlayerSlot slot, string position)
     {
         var attributes = new Dictionary<string, int>(StringComparer.Ordinal);
         var required = CaPredictor.GetRequiredAttributes(position);
         if (required.Count == 0)
             return attributes;
-        var keep = new List<object>();
         foreach (var attr in required)
         {
-            // Game bundles bind attribute properties with lowercase identifiers (e.g. attributepassing.PropertyValue).
-            var lowerPath = "attribute" + attr.ToLowerInvariant();
-            int? value = ReadRelativeInt(b, root, lowerPath + ".PropertyValue", keep);
+            // Canonical path is bound once per slot; fallbacks use non-binding Get so they never leak keys.
+            var lowerPath = "attribute" + attr.ToLowerInvariant() + ".PropertyValue";
+            BindSlotPath(b, slot, lowerPath);
+            int? value = null;
+            if (slot.Values.TryGetValue(lowerPath, out var tv))
+                value = tv is null ? null : TryGetIntValue(tv);
             if (!IsAttributeValue(value))
-                value = ReadRelativeInt(b, root, "Attribute" + attr + ".PropertyValue", keep);
+                value = TryGetIntNullable(GetDirect(b, slot, lowerPath));
             if (!IsAttributeValue(value))
-                value = ReadRelativeInt(b, root, lowerPath, keep);
+                value = TryGetIntNullable(GetDirect(b, slot, "Attribute" + attr + ".PropertyValue"));
             if (!IsAttributeValue(value))
-                value = ReadRelativeInt(b, root, "Attribute" + attr, keep);
+                value = TryGetIntNullable(GetDirect(b, slot, "attribute" + attr.ToLowerInvariant()));
             if (IsAttributeValue(value))
                 attributes[attr] = value!.Value;
         }
-        _rootKeep.AddRange(keep);
         return attributes;
     }
 
+    private static int? TryGetIntNullable(TypedValue? v) => v is null ? null : TryGetIntValue(v);
+
     private static bool IsAttributeValue(int? value) => value is >= 1 and <= 20;
 
-    private static int? ReadRelativeInt(Bindings b, Bindings.Key root, string relPath, List<object> keep)
+    private static string? TryGetString(Dictionary<string, TypedValue> values, string key)
     {
+        if (!values.TryGetValue(key, out var v) || v is null)
+            return null;
         try
         {
-            TypedValue? captured = null;
-            Action<Bindings.Key, TypedValue> act = (k, v) =>
-            {
-                if (v is not null)
-                    captured = v;
-            };
-            Bindings.ValueChangedCallback cb = act;
-            keep.Add(act);
-            keep.Add(cb);
-            var r = root;
-            var rel = ToSpan(relPath);
-            var key = b.Bind(ref r, ref rel, b, cb);
-            keep.Add(key);
-            if (captured is null)
-            {
-                try
-                {
-                    captured = b.Get(ref key);
-                }
-                catch { }
-            }
-            return captured is null ? null : TryGetIntValue(captured);
+            return v.AsString();
         }
         catch
         {
             return null;
         }
-    }
-
-    private string ResolvePosition(string? shortPos, int mask)
-    {
-        if (!string.IsNullOrEmpty(shortPos))
-        {
-            var normalized = NormalizePositionText(shortPos);
-            if (TryResolvePositionText(normalized, out var abbr))
-                return abbr;
-            if (_unknownPositions.Add(normalized))
-                PluginLog.Warn($"GameBridge: 未知位置文本 '{normalized}'，将回退到位掩码。");
-        }
-        return MaskToAbbreviation(mask);
-    }
-
-    private static string NormalizePositionText(string text) => text
-        .Replace("（", "(").Replace("）", ")")
-        .Replace("／", "/").Replace("，", ",").Replace("、", ",")
-        .Replace("；", ";").Replace("｜", "|").Replace("　", " ")
-        .Trim();
-
-    /// <summary>Resolves a single or multi-position label (e.g. "右左", "DC/DM", "左后卫,右后卫") to its primary abbreviation.</summary>
-    private static bool TryResolvePositionText(string normalized, out string abbr)
-    {
-        if (PositionLabels.TryGetValue(normalized, out abbr))
-            return true;
-        var parts = normalized.Split(PositionSeparators, StringSplitOptions.RemoveEmptyEntries);
-        foreach (var raw in parts)
-        {
-            var part = raw.Trim();
-            if (part.Length == 0)
-                continue;
-            if (PositionLabels.TryGetValue(part, out abbr))
-                return true;
-            var upper = part.ToUpperInvariant();
-            if (PositionAbbreviations.Contains(upper))
-            {
-                abbr = upper;
-                return true;
-            }
-            if (!string.IsNullOrEmpty(upper) && PositionLabels.TryGetValue(upper, out abbr))
-                return true;
-            // Labels with extra decorations, e.g. "左后卫(进攻)": match the longest embedded known label.
-            foreach (var key in PositionLabelKeysByLength)
-            {
-                if (part.Contains(key, StringComparison.Ordinal))
-                {
-                    abbr = PositionLabels[key];
-                    return true;
-                }
-            }
-            // Concatenated abbreviations such as "DCDM".
-            if (part.All(c => c is >= 'A' and <= 'Z'))
-            {
-                string? matched = null;
-                foreach (var candidate in PositionAbbreviations)
-                {
-                    if (upper.StartsWith(candidate, StringComparison.Ordinal) &&
-                        (matched is null || candidate.Length > matched.Length))
-                        matched = candidate;
-                }
-                if (matched is not null)
-                {
-                    abbr = matched;
-                    return true;
-                }
-            }
-        }
-        // No delimiter: fall back to the first embedded Chinese label.
-        foreach (var key in PositionLabelKeysByLength)
-        {
-            if (key.Length >= 2 && normalized.Contains(key, StringComparison.Ordinal))
-            {
-                abbr = PositionLabels[key];
-                return true;
-            }
-        }
-        abbr = "";
-        return false;
-    }
-
-    private static string MaskToAbbreviation(int mask)
-    {
-        if ((mask & 1) != 0) return "GK";
-        if ((mask & 16) != 0) return "DC";
-        if ((mask & 8) != 0) return "DL";
-        if ((mask & 4) != 0) return "DR";
-        if ((mask & 64) != 0) return "WBL";
-        if ((mask & 32) != 0) return "WBR";
-        if ((mask & 128) != 0) return "DM";
-        if ((mask & 1024) != 0) return "MC";
-        if ((mask & 512) != 0) return "ML";
-        if ((mask & 256) != 0) return "MR";
-        if ((mask & 8192) != 0) return "AMC";
-        if ((mask & 4096) != 0) return "AML";
-        if ((mask & 2048) != 0) return "AMR";
-        if ((mask & 16384) != 0) return "ST";
-        if ((mask & 32768) != 0) return "ST";
-        if ((mask & 65536) != 0) return "ST";
-        return "";
     }
 
     private static int CalculateAge(DateOnly birth, DateOnly on)
@@ -725,11 +727,12 @@ public sealed class GameBridge
         return TryGetIntValue(v);
     }
 
-    private static int? FirstInt(Dictionary<string, TypedValue> values, string[] candidates, out string? matched)
+    private static int? FirstInt(Dictionary<string, TypedValue> values, string[] candidates,
+        Func<string, TypedValue?> getDirect, out string? matched)
     {
         foreach (var key in candidates)
         {
-            var value = TryGetInt(values, key);
+            var value = TryGetInt(values, key) ?? TryGetIntNullable(getDirect(key));
             if (value is > 0)
             {
                 matched = key;
@@ -738,20 +741,6 @@ public sealed class GameBridge
         }
         matched = null;
         return null;
-    }
-
-    private static string? TryGetString(Dictionary<string, TypedValue> values, string key)
-    {
-        if (!values.TryGetValue(key, out var v) || v is null)
-            return null;
-        try
-        {
-            return v.AsString();
-        }
-        catch
-        {
-            return null;
-        }
     }
 
     private static DateOnly? TryGetDate(Dictionary<string, TypedValue> values, string key)
@@ -771,7 +760,7 @@ public sealed class GameBridge
         }
     }
 
-    private static bool TryGetRange(TypedValue? v, out int min, out int max)
+    private bool TryGetRange(TypedValue? v, out int min, out int max, ref bool loggedAny)
     {
         min = -1;
         max = -1;
@@ -780,27 +769,51 @@ public sealed class GameBridge
             return false;
         try
         {
-            var o = v.Get();
-            var dr = o?.TryCast<DynamicReference>();
+            var obj = v.Get();
+            var dr = obj?.TryCast<DynamicReference>();
+            if (dr is null)
+            {
+                try { dr = v.As<DynamicReference>(); } catch { }
+            }
             if (dr is null)
                 return false;
-            var dict = dr.TryCast<Il2CppSystem.Collections.Generic.Dictionary<uint, TypedValue>>();
-            if (dict is null)
-                return false;
-            var en = dict.GetEnumerator();
-            while (en.MoveNext())
+
+            if (dr.TryGetValue(1298755158u, out var minTv))
             {
-                var cur = en.Current;
-                if (cur.Key == 1298755158)
+                var x = TryGetIntValue(minTv);
+                if (x.HasValue) { min = x.Value; has = true; }
+            }
+            if (dr.TryGetValue(1298233430u, out var maxTv))
+            {
+                var x = TryGetIntValue(maxTv);
+                if (x.HasValue) { max = x.Value; has = true; }
+            }
+            if (!has && dr.Count > 0)
+            {
+                var en = dr.GetEnumerator();
+                while (en.MoveNext())
                 {
-                    var x = TryGetIntValue(cur.Value);
-                    if (x.HasValue) { min = x.Value; has = true; }
+                    var cur = en.Current;
+                    if (cur.Key == 1298755158)
+                    {
+                        var x = TryGetIntValue(cur.Value);
+                        if (x.HasValue) { min = x.Value; has = true; }
+                    }
+                    else if (cur.Key == 1298233430)
+                    {
+                        var x = TryGetIntValue(cur.Value);
+                        if (x.HasValue) { max = x.Value; has = true; }
+                    }
                 }
-                else if (cur.Key == 1298233430)
-                {
-                    var x = TryGetIntValue(cur.Value);
-                    if (x.HasValue) { max = x.Value; has = true; }
-                }
+            }
+            if (!loggedAny && (dr.Count > 0 || has))
+            {
+                loggedAny = true;
+                var sample = new List<string>();
+                var it = dr.GetEnumerator();
+                while (it.MoveNext() && sample.Count < 8)
+                    sample.Add(it.Current.Key + "=" + TryGetIntValue(it.Current.Value));
+                PluginLog.Info($"GameBridge: 星级区间字典 count={dr.Count} sample=[{string.Join(",", sample)}] min={min} max={max}");
             }
         }
         catch
@@ -859,9 +872,13 @@ public sealed class GameBridge
 
     private static Il2CppSystem.ReadOnlySpan<char> ToSpan(string s)
     {
-        var arr = new Il2CppStructArray<char>(s.Length);
-        for (var i = 0; i < s.Length; i++)
-            arr[i] = s[i];
+        if (!SpanArrays.TryGetValue(s, out var arr) || arr is null)
+        {
+            arr = new Il2CppStructArray<char>(s.Length);
+            for (var i = 0; i < s.Length; i++)
+                arr[i] = s[i];
+            SpanArrays[s] = arr;
+        }
         return new Il2CppSystem.ReadOnlySpan<char>(arr);
     }
 }

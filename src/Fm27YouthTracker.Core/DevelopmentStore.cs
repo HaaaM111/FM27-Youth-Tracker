@@ -10,7 +10,9 @@ public sealed class DevelopmentStore
     private const string FrameHeader = "player_uid,name,birth_date,age,position,ca,ca_predicted,pa,pa_source,attributes";
     private const string FavoritesHeader = "player_uid,name";
     // Parsed frames are cached per monthly file and reused while the file's size/timestamp is unchanged.
+    private const int MaxFrameCacheEntries = 512;
     private sealed record CachedFrame(long Length, DateTime WriteUtc, DevelopmentFrame Frame);
+    private static readonly object FrameCacheLock = new();
     private static readonly Dictionary<string, CachedFrame> FrameCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _historyDir;
     private readonly string _favoritesPath;
@@ -40,8 +42,10 @@ public sealed class DevelopmentStore
             try
             {
                 var file = new FileInfo(path);
-                if (FrameCache.TryGetValue(path, out var cached) &&
-                    cached.Length == file.Length && cached.WriteUtc == file.LastWriteTimeUtc)
+                CachedFrame? cached = null;
+                lock (FrameCacheLock)
+                    FrameCache.TryGetValue(path, out cached);
+                if (cached is not null && cached.Length == file.Length && cached.WriteUtc == file.LastWriteTimeUtc)
                 {
                     frames.Add(cached.Frame);
                     continue;
@@ -76,7 +80,12 @@ public sealed class DevelopmentStore
                 if (players.Count == 0)
                     throw new FormatException("Empty frame");
                 var frame = new DevelopmentFrame(date, players);
-                FrameCache[path] = new CachedFrame(file.Length, file.LastWriteTimeUtc, frame);
+                lock (FrameCacheLock)
+                {
+                    if (FrameCache.Count >= MaxFrameCacheEntries)
+                        FrameCache.Clear();
+                    FrameCache[path] = new CachedFrame(file.Length, file.LastWriteTimeUtc, frame);
+                }
                 frames.Add(frame);
             }
             catch (Exception ex) when (ex is FormatException or OverflowException or JsonException)
@@ -107,7 +116,8 @@ public sealed class DevelopmentStore
         }
         var path = Path.Combine(_historyDir, date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".csv");
         AtomicFile.WriteAllText(path, sb.ToString());
-        FrameCache.Remove(path);
+        lock (FrameCacheLock)
+            FrameCache.Remove(path);
     }
 
     public Dictionary<long, string> LoadFavorites()

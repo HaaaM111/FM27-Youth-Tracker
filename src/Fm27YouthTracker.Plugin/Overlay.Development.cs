@@ -11,7 +11,6 @@ internal static partial class Overlay
     private enum RowAction { Open, Favorite, History, Compare }
     private readonly record struct RowTarget(long Uid, RowAction Action);
     private sealed record PanelRow(PlayerRecord Player, int Rank, string First, string Second, bool Active, int Delta = 0);
-    private readonly record struct PlotSample(DateOnly Date, int Value, AbilityKind Kind);
 
     private static PanelView _view = PanelView.Ranking;
     private static PanelView _returnView = PanelView.Ranking;
@@ -33,12 +32,13 @@ internal static partial class Overlay
     private static PlayerSearch _rowsFilter = new();
     private static int _totalRows;
     private static string? _hoveredPosition;
+    private static string? _hoveredStarRange;
     private static int _pointsRevision = -1;
     private static long _pointsUid;
     private static DateOnly _pointsThrough;
     private static int _pointsMonths;
     private static IReadOnlyList<DevelopmentPoint> _points = Array.Empty<DevelopmentPoint>();
-    private static readonly Color EstimateColor = new(0.47f, 0.71f, 0.96f, 1f);
+    private static readonly Color EstimateColor = new(0.58f, 0.68f, 0.96f, 1f);
     private static readonly Color NegativeColor = new(0.96f, 0.60f, 0.54f, 1f);
 
     private static void OpenHistory(PlayerRecord player)
@@ -59,6 +59,7 @@ internal static partial class Overlay
     private static void DrawPanel()
     {
         _hoveredPosition = null;
+        _hoveredStarRange = null;
         UpdateToolGeneration();
         ReleaseSearchOnOutsideClick();
         var panel = PanelRect();
@@ -66,9 +67,9 @@ internal static partial class Overlay
         var dense = panel.height < 420f;
         var pad = panel.width < 420f ? 10f : 18f;
         var headerH = compact ? (dense ? 92f : 110f) : (dense ? 62f : 76f);
-        DrawRounded(new Rect(panel.x - 3f, panel.y + 5f, panel.width + 6f, panel.height + 2f), new Color(0f, 0f, 0f, 0.14f));
-        DrawRounded(new Rect(panel.x - 1f, panel.y + 3f, panel.width + 2f, panel.height), new Color(0f, 0f, 0f, 0.20f));
-        DrawRounded(panel, PanelColor);
+        DrawRounded(new Rect(panel.x - 3f, panel.y + 5f, panel.width + 6f, panel.height + 2f), new Color(0f, 0f, 0f, 0.22f));
+        DrawBorderedRect(panel, PanelColor, DividerColor);
+        DrawRect(new Rect(panel.x + 2f, panel.y + 2f, panel.width - 4f, headerH - 2f), SurfaceColor);
 
         var reading = _service?.CurrentReading;
         var titleY = panel.y + (dense ? 7f : 12f);
@@ -103,8 +104,8 @@ internal static partial class Overlay
         }, _buttonHoverStyle);
 
         var dividerY = panel.y + headerH;
-        DrawRect(new Rect(panel.x + pad, dividerY, panel.width - pad * 2f, 1f), DividerColor);
-        DrawRect(new Rect(panel.x + pad, dividerY, 42f, 2f), AccentColor);
+        DrawRect(new Rect(panel.x + 1f, dividerY, panel.width - 2f, 1f), DividerColor);
+        DrawRect(new Rect(panel.x + pad, dividerY - 1f, 64f, 2f), AccentColor);
         var bodyX = panel.x + pad;
         var bodyW = panel.width - pad * 2f;
         var navY = dividerY + 10f;
@@ -173,7 +174,7 @@ internal static partial class Overlay
                 (PreferPredicted ? " · 统一按预测 CA 排名" : ""),
         };
         if (!string.IsNullOrEmpty(_hoveredPosition))
-            note = "位置 " + _hoveredPosition + "  ·  " + note;
+            note = "位置 " + _hoveredPosition + (_hoveredStarRange is not null ? "  ·  星级 " + _hoveredStarRange : "") + "  ·  " + note;
         Gui.Label(new Rect(bodyX, footerY + 23f, bodyW, 19f), note, _mutedStyle);
 
         var e = Event.current;
@@ -185,7 +186,7 @@ internal static partial class Overlay
     private static void DrawViewTab(string id, float x, float y, float width, string label, bool selected, Action action)
     {
         Clickable(id, new Rect(x, y, width, 30f), label, selected ? _tabActiveStyle : _tabStyle,
-            () => { _scroll = default; _pressedRow = null; action(); }, selected ? null : _buttonHoverStyle);
+            () => { _scroll = default; _pressedRow = null; action(); }, selected ? _buttonAccentHoverStyle : _buttonHoverStyle);
     }
 
     private static string CaText(PlayerRecord p)
@@ -205,6 +206,14 @@ internal static partial class Overlay
 
     private static string PaText(PlayerRecord p) => p.Pa > 0
         ? MarkEstimate(p.Pa.ToString(CultureInfo.InvariantCulture), !p.PaIsReal) : "—";
+
+    private static string StarRangeText(PlayerRecord p)
+    {
+        if (p.CaStarMin is not { } min || p.CaStarMax is not { } max || min < 0 || max < 0)
+            return "—";
+        return (min / 4f).ToString("0.#", CultureInfo.InvariantCulture) + "–" +
+            (max / 4f).ToString("0.#", CultureInfo.InvariantCulture) + " 星";
+    }
 
     private static IReadOnlyList<PanelRow> GetPanelRows(YouthSquadReading? reading, bool wide)
     {
@@ -281,7 +290,7 @@ internal static partial class Overlay
         var posX = ageX + ageW;
         var rows = GetPanelRows(reading, wide);
 
-        DrawRounded(new Rect(x, y, width, headerH), RaisedColor);
+        DrawBorderedRect(new Rect(x, y, width, headerH), RaisedColor, DividerColor);
         if (showRank)
             Gui.Label(new Rect(x + rankX, y, rankW, headerH), _view == PanelView.Favorites ? "序号" : "排名", _headerCenterStyle);
         Gui.Label(new Rect(x + nameX, y, nameW, headerH), "姓名", _headerStyle);
@@ -327,11 +336,18 @@ internal static partial class Overlay
                 if (rowY + RowHeight <= 0f || rowY >= list.height) continue;
                 var row = rows[i];
                 var hovered = hover?.Uid == row.Player.Uid;
-                if (hovered && !showPosition && _view != PanelView.Growth)
+                if (hovered && _view != PanelView.Growth)
+                {
                     _hoveredPosition = row.Player.Position;
-                if (hovered) DrawRect(new Rect(0f, rowY, contentW, RowHeight), new Color(0.12f, 0.25f, 0.25f, 1f));
-                else if ((i & 1) == 1) DrawRect(new Rect(0f, rowY, contentW, RowHeight), SurfaceColor);
-                DrawRect(new Rect(0f, rowY + RowHeight - 1f, contentW, 1f), DividerColor);
+                    var stars = StarRangeText(row.Player);
+                    _hoveredStarRange = stars == "—" ? null : stars;
+                }
+                if (hovered)
+                {
+                    DrawRect(new Rect(0f, rowY, contentW, RowHeight), RowHoverColor);
+                    DrawRect(new Rect(0f, rowY, 3f, RowHeight), AccentColor);
+                }
+                DrawRect(new Rect(0f, rowY + RowHeight - 1f, contentW, 1f), RowLineColor);
                 var rank = row.Rank > 0 ? row.Rank.ToString(CultureInfo.InvariantCulture) : "—";
                 if (showRank)
                     Gui.Label(new Rect(rankX, rowY, rankW, RowHeight), rank, row.Rank is > 0 and <= 3 ? _accentStyle : _cellCenterStyle);
@@ -449,7 +465,7 @@ internal static partial class Overlay
             else if (_scrollDragging && e.type is EventType.MouseUp or EventType.MouseLeaveWindow)
                 _scrollDragging = false;
         }
-        DrawRounded(track, DividerColor);
-        DrawRounded(new Rect(x, track.y + _scroll.y / maxScroll * travel, 4f, thumbH), MutedColor);
+        DrawRounded(track, RowLineColor);
+        DrawRounded(new Rect(x, track.y + _scroll.y / maxScroll * travel, 4f, thumbH), AccentColor);
     }
 }

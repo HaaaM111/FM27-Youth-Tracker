@@ -39,13 +39,18 @@ internal static partial class Overlay
     private const float BaseScreenHeight = 1080f;
     private static float _uiScale = 1f;
 
-    private static readonly Color PanelColor = new(0.055f, 0.085f, 0.125f, 0.985f);
-    private static readonly Color SurfaceColor = new(0.085f, 0.13f, 0.18f, 1f);
-    private static readonly Color RaisedColor = new(0.11f, 0.17f, 0.22f, 1f);
-    private static readonly Color DividerColor = new(0.19f, 0.27f, 0.33f, 1f);
-    private static readonly Color AccentColor = new(0.27f, 0.85f, 0.74f, 1f);
-    private static readonly Color TextColor = new(0.93f, 0.96f, 0.98f, 1f);
-    private static readonly Color MutedColor = new(0.66f, 0.74f, 0.80f, 1f);
+    private static readonly Color PanelColor = new(0.075f, 0.102f, 0.145f, 0.985f);
+    private static readonly Color SurfaceColor = new(0.106f, 0.145f, 0.196f, 1f);
+    private static readonly Color RaisedColor = new(0.145f, 0.192f, 0.255f, 1f);
+    private static readonly Color DividerColor = new(0.22f, 0.28f, 0.36f, 1f);
+    private static readonly Color RowLineColor = new(0.16f, 0.21f, 0.28f, 1f);
+    private static readonly Color AccentColor = new(0.545f, 0.239f, 1f, 1f);
+    private static readonly Color AccentTextColor = new(0.76f, 0.61f, 1f, 1f);
+    private static readonly Color AccentFillColor = new(0.482f, 0.188f, 0.918f, 1f);
+    private static readonly Color AccentFillHoverColor = new(0.58f, 0.28f, 0.98f, 1f);
+    private static readonly Color RowHoverColor = new(0.22f, 0.14f, 0.38f, 1f);
+    private static readonly Color TextColor = new(0.95f, 0.96f, 0.98f, 1f);
+    private static readonly Color MutedColor = new(0.60f, 0.67f, 0.75f, 1f);
 
     private static SnapshotService? _service;
     private static PluginConfig? _config;
@@ -925,9 +930,9 @@ internal static partial class Overlay
             return;
 
         _whiteTex = MakeSolidTexture(1, 1, Color.white);
-        _ballTex = MakeCapsuleTexture(96, 32, new Color(0.055f, 0.086f, 0.129f, 0.90f), new Color(0.20f, 0.31f, 0.38f, 0.95f), 1.25f);
-        _ballHoverTex = MakeCapsuleTexture(96, 32, new Color(0.082f, 0.145f, 0.192f, 0.98f), AccentColor, 1.4f);
-        _ballActiveTex = MakeCapsuleTexture(96, 32, new Color(0.043f, 0.220f, 0.208f, 0.98f), new Color(0.45f, 0.94f, 0.84f, 1f), 1.5f);
+        _ballTex = MakeCapsuleTexture(96, 32, new Color(0.075f, 0.102f, 0.145f, 0.94f), new Color(0.26f, 0.33f, 0.42f, 0.95f), 1.25f);
+        _ballHoverTex = MakeCapsuleTexture(96, 32, new Color(0.11f, 0.14f, 0.22f, 0.98f), AccentColor, 1.4f);
+        _ballActiveTex = MakeCapsuleTexture(96, 32, new Color(0.36f, 0.14f, 0.72f, 0.98f), AccentTextColor, 1.5f);
         _dotTex = MakeCircleTexture(16, Color.white, Color.white);
         _dotStyle = MakeBoxStyle(_dotTex);
         _dotStyle.border = new RectOffset { left = ScaledPx(6), right = ScaledPx(6), top = ScaledPx(6), bottom = ScaledPx(6) };
@@ -938,35 +943,35 @@ internal static partial class Overlay
         _headerStyle = MakeLabelStyle(14, FontStyle.Bold, MutedColor, TextAnchor.MiddleLeft);
         _headerCenterStyle = MakeLabelStyle(14, FontStyle.Bold, MutedColor, TextAnchor.MiddleCenter);
         _cellStyle = MakeLabelStyle(15, FontStyle.Normal, TextColor, TextAnchor.MiddleLeft);
-        _playerNameStyle = MakeLabelStyle(15, FontStyle.Normal, new Color(0.54f, 0.90f, 0.82f, 1f), TextAnchor.MiddleLeft);
-        _playerNameHoverStyle = MakeLabelStyle(15, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
+        _playerNameStyle = MakeLabelStyle(15, FontStyle.Normal, TextColor, TextAnchor.MiddleLeft);
+        _playerNameHoverStyle = MakeLabelStyle(15, FontStyle.Bold, AccentTextColor, TextAnchor.MiddleLeft);
         _cellDimStyle = MakeLabelStyle(14, FontStyle.Normal, MutedColor, TextAnchor.MiddleCenter);
         _cellCenterStyle = MakeLabelStyle(15, FontStyle.Bold, TextColor, TextAnchor.MiddleCenter);
         _valueStyle = MakeLabelStyle(15, FontStyle.Bold, TextColor, TextAnchor.MiddleCenter);
-        _accentStyle = MakeLabelStyle(15, FontStyle.Bold, AccentColor, TextAnchor.MiddleCenter);
+        _accentStyle = MakeLabelStyle(15, FontStyle.Bold, AccentTextColor, TextAnchor.MiddleCenter);
         _mutedStyle = MakeLabelStyle(13, FontStyle.Normal, MutedColor, TextAnchor.MiddleLeft);
         _footerStyle = MakeLabelStyle(13, FontStyle.Normal, MutedColor, TextAnchor.MiddleLeft);
         _hintStyle = MakeLabelStyle(13, FontStyle.Normal, MutedColor, TextAnchor.MiddleRight);
         _ballTextStyle = MakeLabelStyle(13, FontStyle.Bold, TextColor, TextAnchor.MiddleLeft);
-        _ballBadgeStyle = MakeLabelStyle(12, FontStyle.Bold, AccentColor, TextAnchor.MiddleCenter);
+        _ballBadgeStyle = MakeLabelStyle(12, FontStyle.Bold, AccentTextColor, TextAnchor.MiddleCenter);
         _ballKeyStyle = MakeLabelStyle(11, FontStyle.Normal, MutedColor, TextAnchor.MiddleCenter);
 
-        _buttonStyle = MakeButtonStyle(RaisedColor, DividerColor, SurfaceColor, TextColor);
-        _buttonHoverStyle = MakeButtonStyle(DividerColor, DividerColor, SurfaceColor, Color.white);
+        _buttonStyle = MakeButtonStyle(SurfaceColor, RaisedColor, PanelColor, TextColor, DividerColor, AccentColor);
+        _buttonHoverStyle = MakeButtonStyle(RaisedColor, RaisedColor, SurfaceColor, Color.white, DividerColor, AccentColor);
         _buttonAccentStyle = MakeButtonStyle(
-            new Color(0.02f, 0.39f, 0.35f, 1f),
-            new Color(0.03f, 0.47f, 0.42f, 1f),
-            new Color(0.02f, 0.32f, 0.29f, 1f),
-            Color.white);
-        _buttonAccentHoverStyle = MakeButtonStyle(new Color(0.03f, 0.47f, 0.42f, 1f), RaisedColor, SurfaceColor, Color.white);
-        _tabStyle = MakeButtonStyle(SurfaceColor, RaisedColor, PanelColor, MutedColor);
+            AccentFillColor, AccentFillHoverColor, AccentFillColor, Color.white,
+            new Color(0.62f, 0.42f, 1f, 1f), AccentTextColor, bold: true);
+        _buttonAccentHoverStyle = MakeButtonStyle(
+            AccentFillHoverColor, AccentFillHoverColor, AccentFillColor, Color.white,
+            AccentTextColor, AccentTextColor, bold: true);
+        _tabStyle = MakeButtonStyle(SurfaceColor, RaisedColor, PanelColor, MutedColor, DividerColor, AccentColor);
         _tabActiveStyle = MakeButtonStyle(
-            new Color(0.10f, 0.27f, 0.27f, 1f), new Color(0.13f, 0.33f, 0.32f, 1f),
-            SurfaceColor, AccentColor);
+            AccentFillColor, AccentFillHoverColor, AccentFillColor, Color.white,
+            AccentColor, AccentTextColor, bold: true);
 
         _boxStyle = MakeBoxStyle(_whiteTex);
-        _roundedStyle = MakeBoxStyle(MakeRoundedTexture(32, 10, Color.white));
-        _roundedStyle.border = new RectOffset { left = ScaledPx(10), right = ScaledPx(10), top = ScaledPx(10), bottom = ScaledPx(10) };
+        _roundedStyle = MakeBoxStyle(MakeRoundedTexture(32, 4, Color.white));
+        _roundedStyle.border = new RectOffset { left = ScaledPx(4), right = ScaledPx(4), top = ScaledPx(4), bottom = ScaledPx(4) };
         _ballStyle = MakeBoxStyle(_ballTex);
         _ballStyle.border = new RectOffset { left = ScaledPx(18), right = ScaledPx(18), top = 0, bottom = 0 };
         _ballHoverStyle = MakeBoxStyle(_ballHoverTex);
@@ -1022,26 +1027,55 @@ internal static partial class Overlay
         return s;
     }
 
-    private static GUIStyle MakeButtonStyle(Color normal, Color hover, Color active, Color textColor)
+    private static GUIStyle MakeButtonStyle(Color normal, Color hover, Color active, Color textColor,
+        Color? borderNormal = null, Color? borderHover = null, int fontSize = 14, bool bold = false)
     {
         var s = new GUIStyle
         {
             font = _font,
-            fontSize = ScaledPx(14),
-            fontStyle = FontStyle.Normal,
+            fontSize = ScaledPx(fontSize),
+            fontStyle = bold ? FontStyle.Bold : FontStyle.Normal,
             alignment = TextAnchor.MiddleCenter,
             border = new RectOffset { left = ScaledPx(6), right = ScaledPx(6), top = ScaledPx(6), bottom = ScaledPx(6) },
             padding = new RectOffset { left = ScaledPx(8), right = ScaledPx(8), top = ScaledPx(3), bottom = ScaledPx(3) },
         };
-        s.normal.background = MakeRoundedTexture(18, 5, normal);
-        s.hover.background = MakeRoundedTexture(18, 5, hover);
-        s.active.background = MakeRoundedTexture(18, 5, active);
+        s.normal.background = MakeBorderedRoundedTexture(normal, borderNormal ?? normal);
+        s.hover.background = MakeBorderedRoundedTexture(hover, borderHover ?? borderNormal ?? hover);
+        s.active.background = MakeBorderedRoundedTexture(active, borderHover ?? borderNormal ?? active);
         s.focused.background = s.hover.background;
         s.normal.textColor = textColor;
-        s.hover.textColor = Color.white;
+        s.hover.textColor = textColor;
         s.active.textColor = Color.white;
         s.focused.textColor = textColor;
         return s;
+    }
+
+    private static Texture2D MakeBorderedRoundedTexture(Color fill, Color border)
+    {
+        const int size = 32;
+        const float radius = 4.0f;
+        var tex = new Texture2D(size, size);
+        for (var y = 0; y < size; y++)
+        {
+            for (var x = 0; x < size; x++)
+            {
+                var fx = x < radius ? radius - x - 0.5f : (x >= size - radius ? x - (size - radius) + 0.5f : 0f);
+                var fy = y < radius ? radius - y - 0.5f : (y >= size - radius ? y - (size - radius) + 0.5f : 0f);
+                var dist = Mathf.Sqrt(fx * fx + fy * fy);
+                var alpha = Mathf.Clamp01(radius - dist + 0.5f);
+                var edgeDepth = radius - dist;
+                var rimMix = Mathf.Clamp01(1.5f - edgeDepth);
+                var col = new Color(
+                    Mathf.Lerp(fill.r, border.r, rimMix),
+                    Mathf.Lerp(fill.g, border.g, rimMix),
+                    Mathf.Lerp(fill.b, border.b, rimMix),
+                    Mathf.Lerp(fill.a, border.a, rimMix) * alpha);
+                tex.SetPixel(x, y, col);
+            }
+        }
+        tex.Apply();
+        tex.hideFlags = HideFlags.HideAndDontSave;
+        return tex;
     }
 
     private static Texture2D MakeSolidTexture(int w, int h, Color color)
@@ -1149,6 +1183,19 @@ internal static partial class Overlay
         Gui.backgroundColor = Color.white;
     }
 
+    private static void DrawBorderedRect(Rect rect, Color fill, Color border)
+    {
+        if (rect.width <= 2f || rect.height <= 2f)
+        {
+            DrawRounded(rect, fill);
+            return;
+        }
+        DrawRounded(rect, border);
+        DrawRounded(new Rect(rect.x + 1f, rect.y + 1f, rect.width - 2f, rect.height - 2f), fill);
+    }
+
+    private static Color KindDotColor(AbilityKind kind) => kind == AbilityKind.Real ? AccentColor : EstimateColor;
+
     // IMGUI's GUI.Button hot-control tracking is unreliable in the injected component,
     // so buttons are handled with explicit mouse events (same approach as the ball).
     private static void Clickable(string id, Rect rect, string text, GUIStyle? style, Action onClick, GUIStyle? hoverStyle = null)
@@ -1248,7 +1295,7 @@ internal static partial class Overlay
         // Status indicator dot on the left
         if (_dotStyle is not null)
         {
-            var dotColor = _open ? new Color(0.55f, 0.98f, 0.87f, 1f) :
+            var dotColor = _open ? AccentTextColor :
                 count > 0 ? AccentColor : MutedColor;
             Gui.backgroundColor = dotColor;
             Gui.Box(new Rect(rect.x + 12f, rect.y + (rect.height - 8f) * 0.5f, 8f, 8f), GUIContent.none, _dotStyle);
@@ -1264,10 +1311,10 @@ internal static partial class Overlay
 
         // Player count badge
         var badgeRect = new Rect(rect.x + 62f, rect.y + 7f, 34f, rect.height - 14f);
-        DrawRounded(badgeRect, _open ? new Color(0.02f, 0.14f, 0.13f, 0.85f) : new Color(0.03f, 0.05f, 0.08f, 0.65f));
+        DrawRounded(badgeRect, _open ? new Color(0.24f, 0.09f, 0.48f, 0.85f) : new Color(0.05f, 0.07f, 0.11f, 0.75f));
         if (_ballBadgeStyle is not null)
         {
-            _ballBadgeStyle.normal.textColor = count > 0 ? AccentColor : MutedColor;
+            _ballBadgeStyle.normal.textColor = count > 0 ? AccentTextColor : MutedColor;
             Gui.Label(badgeRect, count > 0 ? count.ToString(CultureInfo.InvariantCulture) : "—", _ballBadgeStyle);
         }
 

@@ -6,11 +6,10 @@ namespace Fm27YouthTracker.Plugin;
 
 internal static partial class Overlay
 {
-    private sealed record PlotData(PlotSample?[] Samples, int Min, int Max, string Source);
     private static IReadOnlyList<DevelopmentPoint>? _plotPoints;
     private static HistoryMetric _plotMetric;
     private static string? _plotAttribute;
-    private static PlotData? _plot;
+    private static AbilityPlotModel? _plot;
     private static IReadOnlyList<DevelopmentPoint>? _changePoints;
     private static IReadOnlyList<AttributeChange> _changes = Array.Empty<AttributeChange>();
     private static string? _selectedAttribute;
@@ -83,22 +82,6 @@ internal static partial class Overlay
             DrawAbilityHistory(x, y, width, footerY, _points, _historyMetric);
     }
 
-    private static PlotSample? Sample(DevelopmentPoint point, HistoryMetric metric, string? attribute)
-    {
-        var p = point.Player;
-        if (attribute is not null)
-            return p.Attributes.TryGetValue(attribute, out var value)
-                ? new PlotSample(point.Date, value, AbilityKind.Real) : null;
-        if (metric == HistoryMetric.Ca)
-        {
-            if (p.Ca > 0) return new PlotSample(point.Date, p.Ca, AbilityKind.Real);
-            if (p.PredictedCa > 0) return new PlotSample(point.Date, p.PredictedCa, AbilityKind.Predicted);
-        }
-        else if (p.Pa > 0)
-            return new PlotSample(point.Date, p.Pa, p.PaIsReal ? AbilityKind.Real : AbilityKind.Perceived);
-        return null;
-    }
-
     private static void DrawAbilityHistory(float x, float y, float width, float footerY,
         IReadOnlyList<DevelopmentPoint> points, HistoryMetric metric, string? attribute = null)
     {
@@ -107,56 +90,53 @@ internal static partial class Overlay
             _plotPoints = points;
             _plotMetric = metric;
             _plotAttribute = attribute;
-            var samples = points.Select(p => Sample(p, metric, attribute)).ToArray();
-            var values = samples.Where(p => p.HasValue).Select(p => p!.Value).ToList();
-            if (values.Count == 0) _plot = null;
-            else
-            {
-                var kinds = values.Select(p => p.Kind).Distinct().ToList();
-                var source = attribute is not null ? "可见属性 · 1–20" : kinds.Count > 1 ? "来源有变化，异源点不连线" : kinds[0] switch
-                {
-                    AbilityKind.Real => "真实值",
-                    AbilityKind.Predicted => "预测 CA",
-                    _ => "感知 PA",
-                };
-                var plotMin = attribute is not null ? 0 : Math.Max(0, values.Min(p => p.Value) / 5 * 5 - 5);
-                var plotMax = attribute is not null ? 20 : Math.Max(plotMin + 10, (values.Max(p => p.Value) + 9) / 5 * 5);
-                _plot = new PlotData(samples, plotMin, plotMax, source);
-            }
+            var coreMetric = attribute is not null ? AbilityPlotMetric.Attribute
+                : metric == HistoryMetric.Ca ? AbilityPlotMetric.Ca : AbilityPlotMetric.Pa;
+            _plot = DevelopmentPlot.Build(points, coreMetric, attribute);
         }
-        if (_plot is not { } plotData)
+        if (_plot is not { HasValues: true } plotModel)
         {
             Gui.Label(new Rect(x, y, width, 28f), attribute is null ? "这些快照没有可用的能力值" : "这些快照没有该属性数据", _cellCenterStyle);
             return;
         }
+        var source = attribute is not null ? "可见属性 · 1–20" : plotModel.UniformKind is null ? "来源有变化，异源点不连线" : plotModel.UniformKind.Value switch
+        {
+            AbilityKind.Real => "真实值",
+            AbilityKind.Predicted => "预测 CA",
+            _ => "感知 PA",
+        };
         Gui.Label(new Rect(x, y, width, 22f),
-            $"{points[0].Date:yyyy-MM-dd} 至 {points[^1].Date:yyyy-MM-dd}  ·  {plotData.Source}", _mutedStyle);
+            $"{points[0].Date:yyyy-MM-dd} 至 {points[^1].Date:yyyy-MM-dd}  ·  {source}", _mutedStyle);
         y += 28f;
         var plot = new Rect(x + 42f, y + 6f, Mathf.Max(1f, width - 50f), Mathf.Max(1f, footerY - y - 38f));
-        var min = plotData.Min;
-        var max = plotData.Max;
+        var min = plotModel.Min;
+        var max = plotModel.Max;
+        var firstDate = points[0].Date;
+        var lastDate = points[^1].Date;
+        Vector2 Position(AbilityPlotSample sample)
+        {
+            var (nx, ny) = DevelopmentPlot.Project(sample.Date, sample.Value, firstDate, lastDate, min, max);
+            return new Vector2(plot.x + nx * plot.width, plot.y + ny * plot.height);
+        }
+
+        DrawBorderedRect(plot, SurfaceColor, RowLineColor);
         for (var i = 0; i <= 4; i++)
         {
             var lineY = plot.y + plot.height * i / 4f;
             var label = (max - (max - min) * i / 4.0).ToString("0.#", CultureInfo.InvariantCulture);
-            DrawRect(new Rect(plot.x, lineY, plot.width, 1f), DividerColor);
+            DrawRect(new Rect(plot.x, lineY, plot.width, 1f), RowLineColor);
             Gui.Label(new Rect(x, lineY - 10f, 36f, 20f), label, _cellDimStyle);
         }
-        var firstDay = points[0].Date.DayNumber;
-        var days = Math.Max(1, points[^1].Date.DayNumber - firstDay);
-        Vector2 Position(PlotSample sample) => new(
-            plot.x + (sample.Date.DayNumber - firstDay) / (float)days * plot.width,
-            plot.yMax - (sample.Value - min) / (float)(max - min) * plot.height);
-        PlotSample? previous = null;
-        foreach (var sample in plotData.Samples)
+        foreach (var (from, to) in plotModel.Segments)
         {
-            if (sample is not { } current) { previous = null; continue; }
-            var color = current.Kind == AbilityKind.Real ? AccentColor : EstimateColor;
+            if (plotModel.Samples[from] is { } a && plotModel.Samples[to] is { } b)
+                DrawPlotLine(Position(a), Position(b), KindDotColor(a.Kind));
+        }
+        foreach (var sample in plotModel.Samples)
+        {
+            if (sample is not { } current) continue;
             var end = Position(current);
-            if (previous is { } prior && prior.Kind == current.Kind)
-                DrawPlotLine(Position(prior), end, color);
-            DrawRect(new Rect(end.x - 3f, end.y - 3f, 6f, 6f), color);
-            previous = current;
+            DrawRect(new Rect(end.x - 3f, end.y - 3f, 6f, 6f), KindDotColor(current.Kind));
         }
         Gui.Label(new Rect(plot.x, plot.yMax + 5f, plot.width / 2f, 20f), points[0].Date.ToString("yyyy-MM-dd"), _mutedStyle);
         Gui.Label(new Rect(plot.x + plot.width / 2f, plot.yMax + 5f, plot.width / 2f, 20f),
@@ -199,7 +179,7 @@ internal static partial class Overlay
             Gui.Label(new Rect(x, y, width, 28f), "首末两期没有共同可见的属性数据", _cellCenterStyle);
             return;
         }
-        DrawRounded(new Rect(x, y, width, 30f), RaisedColor);
+        DrawBorderedRect(new Rect(x, y, width, 30f), RaisedColor, DividerColor);
         Gui.Label(new Rect(x + 8f, y, width - 180f, 30f), "属性", _headerStyle);
         Gui.Label(new Rect(x + width - 174f, y, 50f, 30f), "此前", _headerCenterStyle);
         Gui.Label(new Rect(x + width - 118f, y, 50f, 30f), "现在", _headerCenterStyle);
@@ -244,8 +224,12 @@ internal static partial class Overlay
                 var rowY = i * RowHeight - _scroll.y;
                 if (rowY + RowHeight <= 0 || rowY >= list.height) continue;
                 var change = changes[i];
-                if (hovered == change.Name) DrawRect(new Rect(0, rowY, width - 14f, RowHeight), new Color(0.12f, 0.25f, 0.25f, 1f));
-                else if ((i & 1) == 1) DrawRect(new Rect(0, rowY, width - 14f, RowHeight), SurfaceColor);
+                if (hovered == change.Name)
+                {
+                    DrawRect(new Rect(0, rowY, width - 14f, RowHeight), RowHoverColor);
+                    DrawRect(new Rect(0, rowY, 3f, RowHeight), AccentColor);
+                }
+                DrawRect(new Rect(0, rowY + RowHeight - 1f, width - 14f, 1f), RowLineColor);
                 Gui.Label(new Rect(8f, rowY, width - 180f, RowHeight),
                     AttributeNames.GetValueOrDefault(change.Name, change.Name), hovered == change.Name ? _playerNameHoverStyle : _playerNameStyle);
                 Gui.Label(new Rect(width - 174f, rowY, 50f, RowHeight), change.Before.ToString(), _cellDimStyle);

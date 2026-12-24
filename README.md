@@ -11,7 +11,7 @@
 - 在「成长榜」查看本月或本赛季 CA 变化。点击「走势」查看最近 3、6、12 个月的 CA、PA 和共同可见属性变化。
 - 点击「收藏」加入本地关注名单。名单外球员仍可查看已保存的历史。
 - 在排名、成长榜和收藏页搜索姓名、ID 或位置。展开「筛选」可按位置组、年龄、CA 和 PA 筛选。
-- 选择两名当前青训球员进行对比，查看年龄、位置、CA、PA、近 6 个月成长和可见属性。双方均有记录时，较高的属性值以青绿色标示。
+- 选择两名当前青训球员进行对比，查看年龄、位置、CA、PA、近 6 个月成长和可见属性。双方均有记录时，较高的属性值以紫色标示，并展示当前能力对应的星级区间（相对球队/联赛参考，可读取时显示）。
 - 自动按存档文件标识分配本地档案，隔离快照、名单、成长历史和收藏。检测到日期回退时创建分支，保留原档案。
 
 ## 安装与使用
@@ -20,12 +20,12 @@
 2. 将安装包内的 `Fm27YouthTracker` 文件夹复制到 `<FM27安装目录>/BepInEx/plugins/`。也可按下方步骤自行构建，将 `Fm27YouthTracker.Plugin.dll` 和 `Fm27YouthTracker.Core.dll` 放入该文件夹。
 3. 启动游戏并载入单机存档。进入游戏世界、加载画面关闭且游戏日期可读取后，屏幕顶部居中的「青训」胶囊入口才会出现。返回菜单或再次加载时胶囊会隐藏。
 4. 点击胶囊入口（或拖动到顺手的位置后点击）或按 `F8` 打开面板。点击「刷新」重新读取显示数据，点击「保存快照」或按 `F9` 导出。
-5. 点击青绿色球员姓名进入球员页面。跳转失败时，面板会显示原因，详细信息见 `plugin.log`。
+5. 点击球员姓名进入球员页面（悬停时高亮为浅紫色）。面板采用贴近 FM27 本体的深石板底色、紫色主强调色、细边框与 4px 圆角外观。跳转失败时，面板会显示原因，详细信息见 `plugin.log`。
 6. 点击「成长榜」切换本月或本赛季，点击球员旁的「走势」查看历史。查看变化需要至少两期记录。
 7. 在搜索框输入关键词，按回车、Esc 或点击框外结束输入。筛选按钮可反复点击切换条件，点击「重置」清除筛选。
 8. 点击两名球员旁的「对比」，再打开顶部「对比 2/2」。可返回列表调整选择，或在对比页清空。近 6 个月成长以该范围内最早的已保存记录为基线。
 
-验证环境为 Windows x64、FM27 27.2.1 和 BepInEx 6 be.788。已在实际游戏中验证：三个存档事件挂接、自动档案识别与文件哈希绑定、胶囊入口与面板开关、PA/CA 榜、总览、手动保存快照写入生涯目录、双人对比、走势单期提示、搜索与筛选、点击球员跳转球员页，以及点击/按键屏蔽。多期成长榜与折线图连线（需至少两期不同日期的快照）、新建/另存为分支和旧数据导入尚未实测，其他游戏版本的兼容性未确认。
+验证环境为 Windows x64、FM27 27.2.1 和 BepInEx 6 be.788。已在实际游戏中验证：三个存档事件挂接、自动档案识别与文件哈希绑定、胶囊入口与面板开关、PA/CA 榜、总览、手动保存快照写入生涯目录、双人对比、走势单期提示、搜索与筛选、点击球员跳转球员页，以及点击/按键屏蔽。多期成长榜与折线图连线、另存为档案关联与日期回退分支、旧数据导入、多周期比较与位置解析等纯逻辑已由 `tests/` 单元测试覆盖；多期曲线实际显示效果、外租名单读取和星级区间仍需在游戏内复核，其他游戏版本的兼容性未确认。
 
 ## 输出文件
 
@@ -73,8 +73,8 @@
 | `Snapshot.Frequency` | `monthly` | `monthly` 按月，`season` 按赛季 |
 | `Snapshot.ManualKey` | `F9` | 手动保存快捷键 |
 | `Youth.MaxAge` | `21` | 年龄上限，设为 0 或负数时不按年龄过滤 |
-| `Youth.IncludeLoanedOut` | `false` | 当前尚未生效 |
-| `Guard.MinPlayers` | `1` | 保存快照所需的最低球员数 |
+| `Youth.IncludeLoanedOut` | `false` | 设为 `true` 时额外读取青训梯队 `PlayersOutOnLoan` 外租名单并合并去重（仍受 `MaxAge` 限制）；若青训外租列表为空则回退读取一线队外租列表并按年龄过滤 |
+| `Guard.MinPlayers` | `5` | 保存快照所需的最低球员数（不足时视为数据未就绪，跳过写入） |
 | `Ui.Enabled` | `true` | 显示游戏内入口胶囊和面板 |
 | `Ui.Hotkey` | `F8` | 面板开关快捷键 |
 | `Ui.Scale` | `0` | 面板与胶囊缩放系数；`0` 按屏幕高度自适应（1080p 为基准），可手动指定如 `1.5` |
@@ -83,7 +83,7 @@
 | `Development.AutoProfiles` | `true` | 根据存档文件标识自动隔离档案 |
 | `Development.Profile` | `default` | 关闭自动档案时使用的档案名或完整自动档案 ID |
 | `Development.ImportLegacyProfile` | 空 | 将指定旧档案的历史和收藏导入首次启用的自动档案 |
-| `Diagnostics.Probe` | `false` | 输出开发诊断文件 |
+| `Diagnostics.Probe` | `false` | 输出开发诊断文件（默认构建不含 Probe 实现，需使用 `-p:EnableProbe=true` 编译才生效） |
 
 数据未就绪或未达到最低球员数时，插件会跳过保存。若面板没有数据，请先载入存档，再点击「刷新」，并查看 `plugin.log`。
 
@@ -99,6 +99,8 @@ $bepInExDir = Join-Path $gameDir 'BepInEx'
 dotnet test .\tests\Fm27YouthTracker.Core.Tests\Fm27YouthTracker.Core.Tests.csproj
 dotnet build .\src\Fm27YouthTracker.Plugin\Fm27YouthTracker.Plugin.csproj -c Release "-p:BepInExDir=$bepInExDir"
 ```
+
+默认 Release/普通构建通过条件编译将 1141 行 `Probe.cs` 替换为空操作桩（`#if FM27_PROBE`），减小插件体积并杜绝误开诊断；仅在显式传入 `-p:EnableProbe=true` 时编译完整 Probe 实现。
 
 构建产物位于 `src/Fm27YouthTracker.Plugin/bin/Release/net6.0/`。也可在默认 BepInEx 路径已配置的情况下运行 `./tools/build.ps1`：它会先清空并重建 `out/Fm27YouthTracker/`，避免混入旧 DLL。加 `-DeployToGame` 参数会在构建后直接复制到游戏 `BepInEx/plugins/Fm27YouthTracker/` 并逐个校验 MD5（游戏运行中文件可能被锁定，部署前请先关闭游戏）。
 

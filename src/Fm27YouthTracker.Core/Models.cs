@@ -17,6 +17,8 @@ public sealed record PlayerRecord
     public int Pa { get; init; }
     public int PredictedCa { get; init; }
     public bool PaIsReal { get; init; }
+    public int? CaStarMin { get; init; }
+    public int? CaStarMax { get; init; }
     public IReadOnlyDictionary<string, int> Attributes { get; init; } = new Dictionary<string, int>();
 }
 

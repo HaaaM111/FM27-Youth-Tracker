@@ -67,9 +67,9 @@ internal static partial class Overlay
                         : $"真实 CA {summary.WithRealCaCount} · 预测 {summary.WithPredictedCaCount}", TextColor),
                 ("潜力兑现度", summary.AverageCompletionPercent > 0
                     ? summary.AverageCompletionPercent.ToString("0.#", CultureInfo.InvariantCulture) + "%" : "—",
-                    $"平均余量 {FormatSignedOneDecimal(summary.AverageGap)}", AccentColor),
+                    $"平均余量 {FormatSignedOneDecimal(summary.AverageGap)}", TextColor),
                 ("高潜梯队", $"PA≥150: {summary.HighPotentialCount}",
-                    $"PA≥170: {summary.WonderkidCount} 名", AccentColor),
+                    $"PA≥170: {summary.WonderkidCount} 名", TextColor),
             };
 
             for (var i = 0; i < cards.Length; i++)
@@ -83,7 +83,7 @@ internal static partial class Overlay
             curY += ((cards.Length + cols - 1) / cols) * (cardH + cardGap) + 6f;
 
             // Section: Position breakdown (clickable to filter ranking)
-            DrawRounded(new Rect(0f, curY, innerW, 28f), RaisedColor);
+            DrawSectionHeader(innerW, curY);
             Gui.Label(new Rect(8f, curY, innerW * 0.45f, 28f), "位置分布", _headerStyle);
             Gui.Label(new Rect(innerW * 0.45f, curY, innerW * 0.55f - 8f, 28f), "点击位置跳转筛选", _hintStyle);
             curY += 32f;
@@ -102,9 +102,9 @@ internal static partial class Overlay
                     _scroll = default;
                 }, ref pendingAction);
 
-                if (isHover) DrawRect(rowRect, new Color(0.12f, 0.25f, 0.25f, 1f));
+                if (isHover) { DrawRect(rowRect, RowHoverColor); DrawRect(new Rect(0f, rowRect.y, 3f, rowRect.height), AccentColor); }
                 else DrawRect(rowRect, SurfaceColor);
-                DrawRect(new Rect(0f, curY + 29f, innerW, 1f), DividerColor);
+                DrawRect(new Rect(0f, curY + 29f, innerW, 1f), RowLineColor);
 
                 var labelW = 48f;
                 var countW = 46f;
@@ -132,7 +132,7 @@ internal static partial class Overlay
             curY += 10f;
 
             // Section: Age buckets
-            DrawRounded(new Rect(0f, curY, innerW, 28f), RaisedColor);
+            DrawSectionHeader(innerW, curY);
             Gui.Label(new Rect(8f, curY, innerW - 16f, 28f), "年龄结构", _headerStyle);
             curY += 32f;
 
@@ -141,7 +141,7 @@ internal static partial class Overlay
             {
                 var rowRect = new Rect(0f, curY, innerW, 28f);
                 DrawRect(rowRect, SurfaceColor);
-                DrawRect(new Rect(0f, curY + 27f, innerW, 1f), DividerColor);
+                DrawRect(new Rect(0f, curY + 27f, innerW, 1f), RowLineColor);
 
                 var labelW = 68f;
                 var countW = 46f;
@@ -168,7 +168,7 @@ internal static partial class Overlay
             curY += 10f;
 
             // Section: Top Upside (PA - CA)
-            DrawRounded(new Rect(0f, curY, innerW, 28f), RaisedColor);
+            DrawSectionHeader(innerW, curY);
             Gui.Label(new Rect(8f, curY, innerW * 0.5f, 28f), "潜力余量榜 (PA - CA)", _headerStyle);
             Gui.Label(new Rect(innerW * 0.5f, curY, innerW * 0.5f - 8f, 28f), "点击姓名进入球员页面", _hintStyle);
             curY += 32f;
@@ -189,9 +189,9 @@ internal static partial class Overlay
                         _pendingPlayerUid = entry.Player.Uid;
                     }, ref pendingAction);
 
-                    if (isHover) DrawRect(rowRect, new Color(0.12f, 0.25f, 0.25f, 1f));
+                    if (isHover) { DrawRect(rowRect, RowHoverColor); DrawRect(new Rect(0f, rowRect.y, 3f, rowRect.height), AccentColor); }
                     else if ((i & 1) == 1) DrawRect(rowRect, SurfaceColor);
-                    DrawRect(new Rect(0f, curY + RowHeight - 1f, innerW, 1f), DividerColor);
+                    DrawRect(new Rect(0f, curY + RowHeight - 1f, innerW, 1f), RowLineColor);
 
                     var rankW = 30f;
                     var gapW = 60f;
@@ -239,10 +239,16 @@ internal static partial class Overlay
         return cardsH + posH + ageH + upsideH;
     }
 
+    private static void DrawSectionHeader(float innerW, float curY)
+    {
+        DrawBorderedRect(new Rect(0f, curY, innerW, 28f), RaisedColor, DividerColor);
+        DrawRect(new Rect(1f, curY + 1f, 3f, 26f), AccentColor);
+    }
+
     private static void DrawOverviewCard(Rect rect, string title, string value, string sub, Color valueColor)
     {
-        DrawRounded(rect, SurfaceColor);
-        DrawRect(new Rect(rect.x, rect.y, 3f, rect.height), valueColor);
+        DrawBorderedRect(rect, SurfaceColor, DividerColor);
+        DrawRect(new Rect(rect.x + 1f, rect.y + 1f, 3f, rect.height - 2f), valueColor);
         Gui.Label(new Rect(rect.x + 10f, rect.y + 4f, rect.width - 14f, 16f), title, _mutedStyle);
         var prev = _valueStyle.normal.textColor;
         _valueStyle.normal.textColor = valueColor;

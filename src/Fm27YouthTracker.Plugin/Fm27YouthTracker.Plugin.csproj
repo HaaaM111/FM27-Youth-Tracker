@@ -10,6 +10,7 @@
     <AssemblyName>Fm27YouthTracker.Plugin</AssemblyName>
     <BepInExDir Condition="'$(BepInExDir)' == ''">D:\STEAM\steamapps\common\Football Manager 27\BepInEx</BepInExDir>
     <InteropDir>$(BepInExDir)\interop</InteropDir>
+    <DefineConstants Condition="'$(EnableProbe)' == 'true'">$(DefineConstants);FM27_PROBE</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

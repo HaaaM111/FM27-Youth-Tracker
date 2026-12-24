@@ -1,3 +1,4 @@
+#if FM27_PROBE
 using System.Text;
 using FM.UI;
 using Il2CppInterop.Runtime;
@@ -1139,3 +1140,12 @@ internal static class Probe
         try { File.WriteAllText(Path.Combine(_dir, "probe-caprobe.txt"), sb.ToString(), Encoding.UTF8); } catch { }
     }
 }
+#else
+internal static class Probe
+{
+    internal static bool IsConfigured => false;
+    public static void Configure(string outputDir) { }
+    public static void Tick() { }
+    internal static void RunAbilityProbe(SI.Bindable.Bindings b, SI.Core.TypedValue item, string sourceLabel) { }
+}
+#endif

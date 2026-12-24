@@ -35,7 +35,7 @@ internal sealed class PluginConfig
         ManualKey = cfg.Bind("Snapshot", "ManualKey", "F9", "Hotkey that takes a manual snapshot.");
         MaxAge = cfg.Bind("Youth", "MaxAge", 21, "Age ceiling for the youth-player heuristic.");
         IncludeLoanedOut = cfg.Bind("Youth", "IncludeLoanedOut", false, "Count youth players who are out on loan.");
-        MinPlayers = cfg.Bind("Guard", "MinPlayers", 1, "Reads below this count are treated as failures and nothing is written.");
+        MinPlayers = cfg.Bind("Guard", "MinPlayers", 5, "Reads below this count are treated as failures and nothing is written.");
         UiEnabled = cfg.Bind("Ui", "Enabled", true, "Show the in-game floating ball and youth panel overlay.");
         UiHotkey = cfg.Bind("Ui", "Hotkey", "F8", "Hotkey that opens/closes the in-game youth panel.");
         UiScale = cfg.Bind("Ui", "Scale", 0f, "Overlay scale factor. 0 = auto from screen height (1080p baseline, clamped 0.75-3).");

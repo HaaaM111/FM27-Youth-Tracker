@@ -141,4 +141,81 @@ public sealed class DevelopmentHistoryTests : IDisposable
         Assert.Equal(2, DevelopmentHistory.AttributeChanges(points, includeUnchanged: true).Count);
         Assert.Empty(DevelopmentHistory.AttributeChanges(points.Take(1).ToArray()));
     }
+
+    [Fact]
+    public void CompareWindowUsesFirstFrameInsideWindowAndPreferPredictedKeepsSourceConsistent()
+    {
+        var frames = new[]
+        {
+            new DevelopmentFrame(new DateOnly(2025, 12, 1), new[] { Player(1, 60, 90) }),
+            new DevelopmentFrame(new DateOnly(2026, 1, 15), new[] { Player(1, 70, 91) }),
+            new DevelopmentFrame(new DateOnly(2026, 4, 1), new[] { Player(1, 80, 92) }),
+        };
+        var date = new DateOnly(2026, 7, 1);
+        var sixMonth = DevelopmentHistory.CompareWindow(frames, Player(1, 90, 100), date, 6);
+        Assert.NotNull(sixMonth);
+        Assert.Equal(70, sixMonth.Before);
+        Assert.Equal(20, sixMonth.Delta);
+        Assert.Equal(AbilityKind.Real, sixMonth.Kind);
+
+        var pred = DevelopmentHistory.CompareWindow(frames, Player(1, 90, 100), date, 6, preferPredicted: true);
+        Assert.Equal(AbilityKind.Predicted, pred!.Kind);
+        Assert.Equal(9, pred.Delta);
+
+        var missing = DevelopmentHistory.CompareWindow(frames, Player(2, 90, 100), date, 6);
+        Assert.Null(missing);
+        Assert.Null(DevelopmentHistory.ComparePlayer(Player(1, 0, 80), Player(1, 0, 0)));
+    }
+
+    [Fact]
+    public void PlayerPointsWindowsAndSortOrderAreStable()
+    {
+        var frames = new[]
+        {
+            new DevelopmentFrame(new DateOnly(2025, 6, 30), new[] { Player(1, 50) }),
+            new DevelopmentFrame(new DateOnly(2025, 7, 1), new[] { Player(1, 60) }),
+            new DevelopmentFrame(new DateOnly(2025, 10, 1), new[] { Player(1, 70) }),
+            new DevelopmentFrame(new DateOnly(2026, 1, 1), new[] { Player(1, 80) }),
+            new DevelopmentFrame(new DateOnly(2026, 1, 2), new[] { Player(1, 81) }),
+        };
+        var through = new DateOnly(2026, 1, 1);
+        Assert.Equal(new[] { 60, 70, 80 }, DevelopmentHistory.PlayerPoints(frames, 1, through, 6).Select(p => p.Player.Ca));
+        Assert.Equal(new[] { 70, 80 }, DevelopmentHistory.PlayerPoints(frames, 1, through, 3).Select(p => p.Player.Ca));
+        Assert.Equal(new[] { 50, 60, 70, 80 }, DevelopmentHistory.PlayerPoints(frames.Reverse().ToArray(), 1, through, 12).Select(p => p.Player.Ca));
+
+        var change = DevelopmentHistory.AttributeChanges(DevelopmentHistory.PlayerPoints(frames, 1, through, 12));
+        Assert.Empty(change);
+    }
+
+    [Fact]
+    public void AttributeChangesOnlyUseSharedAttributesAndOrderByAbsoluteDelta()
+    {
+        var p1 = Player(1, 70, pace: 8) with { Attributes = new Dictionary<string, int> { ["Pace"] = 8, ["Passing"] = 14, ["OnlyFirst"] = 5 } };
+        var p2 = Player(1, 72, pace: 11) with { Attributes = new Dictionary<string, int> { ["Pace"] = 11, ["Passing"] = 12, ["OnlyLast"] = 19 } };
+        var points = new[]
+        {
+            new DevelopmentPoint(new DateOnly(2026, 1, 1), p1),
+            new DevelopmentPoint(new DateOnly(2026, 2, 1), p2),
+        };
+        var changes = DevelopmentHistory.AttributeChanges(points);
+        Assert.Equal(new[] { "Pace", "Passing" }, changes.Select(c => c.Name));
+        Assert.Equal(new[] { 3, -2 }, changes.Select(c => c.Delta));
+        Assert.Equal(2, DevelopmentHistory.AttributeChanges(points, includeUnchanged: true).Count);
+    }
+
+    [Fact]
+    public void FrameCacheReusesUnchangedFileAndInvalidatesOnSave()
+    {
+        var store = new DevelopmentStore(_root, "cachetest");
+        var date = new DateOnly(2026, 3, 1);
+        store.SaveFrame(date, new[] { Player(1, 80) });
+        var first = store.LoadFrames();
+        var second = store.LoadFrames();
+        Assert.Same(first[0], second[0]);
+
+        store.SaveFrame(date, new[] { Player(1, 95) });
+        var third = store.LoadFrames();
+        Assert.NotSame(first[0], third[0]);
+        Assert.Equal(95, Assert.Single(third[0].Players).Ca);
+    }
 }

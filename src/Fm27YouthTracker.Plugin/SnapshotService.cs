@@ -83,7 +83,7 @@ internal sealed class SnapshotService
         var atMenu = !active && GameWorldState.IsAtMenu();
         if (atMenu && !_wasAtMenu)
         {
-            _bridge = new GameBridge();
+            ResetBridge();
             CurrentReading = null;
         }
         _wasAtMenu = atMenu;
@@ -93,7 +93,7 @@ internal sealed class SnapshotService
             return;
         _careerGeneration = _careers.Generation;
         _outputDir = location.OutputDir;
-        _bridge = new GameBridge();
+        ResetBridge();
         _development = new DevelopmentTracker(_outputDir, location.DevelopmentProfile);
         CurrentReading = null;
         LastSnapshotId = null;
@@ -107,9 +107,15 @@ internal sealed class SnapshotService
         if (_config.AutoProfiles.Value)
         {
             CurrentReading = null;
-            _bridge = new GameBridge();
+            ResetBridge();
             _nextCareerCheck = 0;
         }
+    }
+
+    private void ResetBridge()
+    {
+        try { _bridge.Dispose(); } catch { }
+        _bridge = new GameBridge();
     }
 
     public void QueueNewCareer() => QueueCareerLoad(null);
@@ -206,7 +212,16 @@ internal sealed class SnapshotService
     public bool OpenPlayer(long uid)
     {
         if (!ProfileReady) return false;
-        // Resolve against the currently loaded save before using a game reference.
+        if (GameWorldState.IsActive() && _bridge.TryGetPlayerReference(uid, out var cached) && cached is not null)
+        {
+            var cachedOpened = PlayerNavigator.TryOpen(cached, out var cachedStatus);
+            if (cachedOpened)
+            {
+                LastStatus = cachedStatus;
+                return true;
+            }
+        }
+        // Resolve against the currently loaded save when cache is cold or direct open failed.
         var reading = Read();
         if (reading is null)
         {

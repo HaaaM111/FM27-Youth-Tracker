@@ -53,19 +53,21 @@ internal static partial class Overlay
         }
         if (_rowStyle is not null) return;
         _searchStyle = MakeLabelStyle(15, FontStyle.Normal, TextColor, TextAnchor.MiddleLeft);
-        _searchBoxStyle = MakeBoxStyle(MakeRoundedTexture(18, 5, SurfaceColor));
+        _searchBoxStyle = MakeBoxStyle(MakeBorderedRoundedTexture(SurfaceColor, DividerColor));
         _searchBoxStyle.border = new RectOffset { left = ScaledPx(6), right = ScaledPx(6), top = ScaledPx(6), bottom = ScaledPx(6) };
-        _searchBoxFocusedStyle = MakeBoxStyle(MakeRoundedTexture(18, 5, RaisedColor));
+        _searchBoxFocusedStyle = MakeBoxStyle(MakeBorderedRoundedTexture(SurfaceColor, AccentColor));
         _searchBoxFocusedStyle.border = new RectOffset { left = ScaledPx(6), right = ScaledPx(6), top = ScaledPx(6), bottom = ScaledPx(6) };
-        _rowStyle = RowStyle(SurfaceColor, RaisedColor, PanelColor, MutedColor);
-        _rowHoverStyle = RowStyle(DividerColor, DividerColor, SurfaceColor, Color.white);
-        _rowSelectedStyle = RowStyle(new Color(0.10f, 0.27f, 0.27f, 1f), RaisedColor, SurfaceColor, AccentColor);
-        _rowDisabledStyle = RowStyle(SurfaceColor, SurfaceColor, SurfaceColor, new Color(0.42f, 0.50f, 0.56f, 1f));
+        _rowStyle = RowStyle(SurfaceColor, RaisedColor, PanelColor, TextColor, DividerColor, AccentColor);
+        _rowHoverStyle = RowStyle(RaisedColor, RaisedColor, SurfaceColor, AccentTextColor, AccentColor, AccentTextColor);
+        _rowSelectedStyle = RowStyle(new Color(0.32f, 0.18f, 0.56f, 1f), RaisedColor, SurfaceColor, AccentTextColor,
+            AccentColor, AccentTextColor);
+        _rowDisabledStyle = RowStyle(SurfaceColor, SurfaceColor, SurfaceColor, new Color(0.40f, 0.46f, 0.54f, 1f), DividerColor);
     }
 
-    private static GUIStyle RowStyle(Color normal, Color hover, Color active, Color text)
+    private static GUIStyle RowStyle(Color normal, Color hover, Color active, Color text,
+        Color? borderNormal = null, Color? borderHover = null)
     {
-        var style = MakeButtonStyle(normal, hover, active, text);
+        var style = MakeButtonStyle(normal, hover, active, text, borderNormal, borderHover, fontSize: 12);
         style.padding = new RectOffset { left = 1, right = 1, top = 1, bottom = 1 };
         return style;
     }
@@ -221,7 +223,7 @@ internal static partial class Overlay
                 var sx = MeasureSearchText(query[..selStart]) - scroll;
                 var ex = MeasureSearchText(query[..selEnd]) - scroll;
                 DrawRect(new Rect(sx, content.height * 0.5f - 9f, Mathf.Max(1f, ex - sx), 18f),
-                    new Color(0.27f, 0.85f, 0.74f, 0.28f));
+                    new Color(0.545f, 0.239f, 1f, 0.38f));
             }
             Gui.Label(new Rect(-scroll, 0f, Mathf.Max(content.width, textW + 4f), content.height), shown, _searchStyle);
             if (_searchFocused)
@@ -435,7 +437,7 @@ internal static partial class Overlay
         y += 40f;
         var labelW = Mathf.Min(96f, width * 0.28f);
         var colW = (width - labelW) / 2f;
-        DrawRounded(new Rect(x, y, width, 34f), RaisedColor);
+        DrawBorderedRect(new Rect(x, y, width, 34f), RaisedColor, DividerColor);
         Gui.Label(new Rect(x + 6f, y, labelW - 8f, 34f), "球员", _headerStyle);
         if (_compareA is { } ca)
             Clickable("compare-open-a", new Rect(x + labelW, y, colW, 34f), ca.Name, _playerNameStyle,
@@ -463,12 +465,13 @@ internal static partial class Overlay
         DrawCompareLine(x, ref y, width, labelW, colW, "位置", a.Position, b.Position);
         DrawCompareLine(x, ref y, width, labelW, colW, "CA", CaText(a), CaText(b));
         DrawCompareLine(x, ref y, width, labelW, colW, "PA", PaText(a), PaText(b));
+        DrawCompareLine(x, ref y, width, labelW, colW, "CA 星级", StarRangeText(a), StarRangeText(b));
         DrawCompareLine(x, ref y, width, labelW, colW, "潜力余量", GapText(a), GapText(b));
         DrawCompareLine(x, ref y, width, labelW, colW, "兑现度", SquadAnalytics.FormatCompletion(a, PreferPredicted), SquadAnalytics.FormatCompletion(b, PreferPredicted));
         DrawCompareLine(x, ref y, width, labelW, colW, "近 6 月", GrowthText(_compareGrowthA), GrowthText(_compareGrowthB));
-        DrawRounded(new Rect(x, y + 3f, width, 28f), RaisedColor);
+        DrawBorderedRect(new Rect(x, y + 3f, width, 28f), RaisedColor, DividerColor);
         Gui.Label(new Rect(x + 6f, y + 3f, labelW - 8f, 28f), "属性", _headerStyle);
-        Gui.Label(new Rect(x + labelW, y + 3f, width - labelW, 28f), "高值以青绿色标示", _hintStyle);
+        Gui.Label(new Rect(x + labelW, y + 3f, width - labelW, 28f), "高值以紫色标示", _hintStyle);
         y += 34f;
         var list = new Rect(x, y, width, Mathf.Max(1f, footerY - y - 4f));
         var maxScroll = Mathf.Max(0f, _compareAttributes.Count * RowHeight - list.height);
@@ -490,7 +493,7 @@ internal static partial class Overlay
                 var key = _compareAttributes[i];
                 var hasA = a.Attributes.TryGetValue(key, out var av);
                 var hasB = b.Attributes.TryGetValue(key, out var bv);
-                if ((i & 1) == 1) DrawRect(new Rect(0, rowY, width - 14f, RowHeight), SurfaceColor);
+                DrawRect(new Rect(0, rowY + RowHeight - 1f, width - 14f, 1f), RowLineColor);
                 Gui.Label(new Rect(6f, rowY, labelW - 8f, RowHeight), AttributeNames.GetValueOrDefault(key, key), _cellStyle);
                 Gui.Label(new Rect(labelW, rowY, colW, RowHeight), hasA ? av.ToString() : "—",
                     hasA && hasB && av > bv ? _accentStyle : _cellCenterStyle);

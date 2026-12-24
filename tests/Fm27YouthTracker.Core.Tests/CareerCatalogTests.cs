@@ -89,4 +89,38 @@ public sealed class CareerCatalogTests : IDisposable
         var otherId = other.NewCareer(august);
         Assert.Throws<InvalidOperationException>(() => other.ImportLegacy(otherId, "default", august));
     }
+
+    [Fact]
+    public void SaveAsRebindsNewFileNameToSameCareerAcrossRestart()
+    {
+        var date = new DateOnly(2026, 8, 1);
+        var catalog = new CareerCatalog(_root);
+        var id = catalog.OpenFile("save-as-original.fm", date);
+        catalog.BindFile(id, @"D:\saves\save-as-copy.fm");
+        var reopened = new CareerCatalog(_root);
+        Assert.Equal(id, reopened.OpenFile("d:/SAVES/save-as-copy.fm", date));
+        Assert.Equal(id, reopened.OpenFile("SAVE-AS-ORIGINAL.FM", date.AddDays(1)));
+
+        reopened.Observe(id, date.AddDays(2));
+        reopened.Observe(id, date); // earlier date must not regress latest date (8/3)
+        var after = new CareerCatalog(_root);
+        Assert.Equal(id, after.OpenFile("save-as-original.fm", date.AddDays(2)));
+        Assert.NotEqual(id, after.OpenFile("save-as-original.fm", date.AddDays(1))); // 8/2 < 8/3 still forks
+    }
+
+    [Fact]
+    public void ImportLegacyWithEmptySourceThrowsWithoutClaimingProfile()
+    {
+        var catalog = new CareerCatalog(_root);
+        var first = catalog.NewCareer(new DateOnly(2026, 8, 1));
+        Assert.Throws<InvalidOperationException>(() => catalog.ImportLegacy(first, "empty-legacy", new DateOnly(2026, 8, 1)));
+
+        var second = catalog.NewCareer(new DateOnly(2026, 8, 2));
+        Assert.Throws<InvalidOperationException>(() => catalog.ImportLegacy(second, "empty-legacy", new DateOnly(2026, 8, 1)));
+        var legacy = new DevelopmentStore(_root, "empty-legacy");
+        legacy.SaveFavorites(new Dictionary<long, string> { [9] = "收藏" });
+        catalog.ImportLegacy(first, "empty-legacy", new DateOnly(2026, 8, 1));
+        Assert.Equal("收藏", new DevelopmentStore(catalog.DirectoryFor(first), "default").LoadFavorites()[9]);
+        Assert.Throws<ArgumentException>(() => catalog.ImportLegacy("bad/id", "empty-legacy", new DateOnly(2026, 8, 1)));
+    }
 }
